@@ -123,7 +123,7 @@ internal data class McpStatusMapping(
     val connected: String = "",
     val disconnected: String = "",
 ) {
-    val valid: Boolean get() = listOf(field, connected, disconnected).all { value ->
+    val valid: Boolean get() = listOf(this.field, connected, disconnected).all { value ->
         value.isNotBlank() && value.length <= 120 && value.none(Char::isISOControl)
     } && connected != disconnected
 

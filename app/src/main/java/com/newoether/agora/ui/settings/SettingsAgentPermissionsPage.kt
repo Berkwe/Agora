@@ -16,6 +16,7 @@ import com.newoether.agora.data.AgentToolPermissions
 import com.newoether.agora.data.AgentToolProfile
 import com.newoether.agora.data.McpToolOverride
 import com.newoether.agora.data.McpToolScope
+import com.newoether.agora.data.repository.updateAgentToolPermissions
 import com.newoether.agora.ui.chat.groupIcon
 import com.newoether.agora.ui.chat.groupLabel
 import com.newoether.agora.viewmodel.ChatViewModel
