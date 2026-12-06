@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [master]
+    branches: [master, 'feat/mcp-resource-notifications-agent-permissions']
   pull_request:
     branches: [master]
   workflow_dispatch:
@@ -85,7 +85,7 @@ jobs:
 
       - uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools ndk;28.2.13676358"
+          packages: "platform-tools build-tools;36.0.0 ndk;28.2.13676358"
 
       - name: Restore signing key
         if: ${{ env.KEYSTORE_BASE64 != '' }}
@@ -122,10 +122,10 @@ jobs:
           chmod +x ./build-proot.sh
           ./build-proot.sh
 
-      - name: Build F-Droid Release APK
+      - name: Build F-Droid Debug and Release APKs
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleFdroidRelease
+          ./gradlew assembleFdroidDebug assembleFdroidRelease
 
       - name: Verify PRoot runtime packaging
         run: |
@@ -142,8 +142,42 @@ jobs:
             }
           done
 
-      - name: Upload APK
+      - name: Verify APK archives, application IDs, ABIs, and signatures
+        shell: bash
+        run: |
+          shopt -s nullglob
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          for variant in debug release; do
+            apks=(app/build/outputs/apk/fdroid/"$variant"/*.apk)
+            test "${#apks[@]}" -eq 1
+            apk="${apks[0]}"
+            unzip -tq "$apk"
+            "$tools/apksigner" verify --verbose --print-certs "$apk"
+            badging=$("$tools/aapt" dump badging "$apk")
+            if [[ "$variant" == debug ]]; then
+              grep -q "^package: name='com.newoether.agora.screenshots' " <<< "$badging"
+              grep -q "^native-code: .*'x86_64'" <<< "$badging"
+            else
+              grep -q "^package: name='com.newoether.agora' " <<< "$badging"
+              grep -q "^native-code: .*'arm64-v8a'" <<< "$badging"
+            fi
+            (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > SHA256SUMS)
+          done
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: agora-fdroid-debug
+          path: |
+            app/build/outputs/apk/fdroid/debug/*.apk
+            app/build/outputs/apk/fdroid/debug/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
           name: agora-fdroid-release
-          path: app/build/outputs/apk/fdroid/release/*.apk
+          path: |
+            app/build/outputs/apk/fdroid/release/*.apk
+            app/build/outputs/apk/fdroid/release/SHA256SUMS
+          if-no-files-found: error
