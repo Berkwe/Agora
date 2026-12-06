@@ -280,6 +280,7 @@ class SubagentMessageQueueTest {
             val expected = parent.copy(
                 conversationId = "child", toolEffectIdentity = null, subagentToolsEnabled = false,
                 accessPastConversations = false, todoEnabled = false, foregroundServiceManagedExternally = false,
+                subagentCaller = true, shellEnabled = false,
             )
             assertEquals(expected, snapshot.context)
             assertEquals(snapshot.context, snapshot.automaticCompact.generationContext)

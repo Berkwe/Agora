@@ -145,6 +145,8 @@ class GenerationRequestBuilderProviderDisplayTest {
             assertFalse(context.accessPastConversations)
             assertTrue(context.shellEnabled)
             assertTrue(context.skillReadAccess)
+            assertTrue(context.subagentCaller)
+            assertFalse(context.agentToolCeiling.hasMcpScope())
             assertEquals(listOf(fixture.modelId), context.enabledModelIds)
         }
         coVerify(exactly = 0) { fixture.conversations.getConversation("parent") }
@@ -664,6 +666,7 @@ internal class RequestBuilderFixture(
 
     init {
         every { settings.agentToolPermissions } returns MutableStateFlow(com.newoether.agora.data.AgentToolPermissions())
+        coEvery { conversations.getConversationSettingsTransfer(any()) } returns null
         val prompt = SystemPromptEntry(
             id = PROMPT_ID,
             title = "Prompt",
