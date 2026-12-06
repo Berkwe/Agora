@@ -26,6 +26,14 @@ Search is global by default; listing first is optional. Search supports keywords
 
 Directory reads, searches and calls use Agora's normal tool pipeline and their results remain in conversation history. Changing servers or their tool lists does not rewrite the three entry definitions or earlier results, preserving prompt-cache reuse eligibility. Adding the list entry changes that prefix once; actual hits still depend on the provider, model, system prompt, context window and cache lifetime.
 
+## Watch Resource Changes
+
+In **Settings → MCP**, open a connected **Streamable HTTP** server and choose **Discover** under **Resource notifications**. If the server supports subscriptions, select up to eight listed resources, choose **In-app** or **Android**, then tap **Connect**. **Disconnect** or **Off** stops the watch, not the server’s tool connection. Choices are saved on this device. After reconnecting the server manually or restarting Agora, use **Discover** and **Connect** again.
+
+**Any change** notifies when the content changes. To notify only on **Status changes**, enter a top-level JSON field and its exact connected and disconnected values. For Proton VPN’s `protonvpn://status`, use `state`, `connected`, and `disabled`. The first read is silent. Short disconnects, duplicates and baseline reads after reconnect do not notify. Watching does not run tools or start an agent.
+
+In-app notifications appear only when Agora is active. Android notifications require OS permission and an enabled resource notification channel. Android may stop background network access or the process; watching has no delivery or replay guarantee.
+
 ## Edit or Remove a Server
 
 Tap a server to edit its transport, name, URL, custom headers, connection status, and enabled tools. Use the server's overflow menu to reconnect or delete it.

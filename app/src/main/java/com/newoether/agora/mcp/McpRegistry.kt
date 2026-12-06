@@ -139,6 +139,14 @@ class McpRegistry(
     private val _snapshots = MutableStateFlow<Map<String, McpServerSnapshot>>(emptyMap())
     val snapshots: StateFlow<Map<String, McpServerSnapshot>> = _snapshots.asStateFlow()
 
+    internal val resourceSubscriptions = McpResourceSubscriptions(context, scope, workDispatcher) { config ->
+        synchronized(lock) {
+            if (!settings.mcpToolsEnabled.value || config.transport != com.newoether.agora.data.McpTransportType.STREAMABLE_HTTP ||
+                currentConfig(config.id) != config || currentStatusLocked(config) != McpConnectionStatus.CONNECTED
+            ) null else runtimes[config.id]?.takeIf { it.config == config }?.client
+        }
+    }
+
     init {
         scope.launch(workDispatcher) {
             combine(settings.mcpToolsEnabled, settings.mcpServers) { enabled, servers ->
@@ -248,6 +256,10 @@ class McpRegistry(
                 snapshots = snapshots.value,
             )
             serverIds.forEach { serverId ->
+                val watch = resourceSubscriptions.snapshots.value[serverId]
+                if (watch?.phase in setOf(McpWatchPhase.CONNECTING, McpWatchPhase.LIVE, McpWatchPhase.RETRYING)) {
+                    return@forEach
+                }
                 val current = currentConfig(serverId)
                     ?.takeIf { it.enabled && it.url.isNotBlank() }
                     ?: return@forEach
@@ -372,7 +384,10 @@ class McpRegistry(
                 }
             }
         }
-        runtimesToClose.forEach(Runtime::close)
+        runtimesToClose.forEach {
+            resourceSubscriptions.retire(it.client)
+            it.close()
+        }
         configs.filter { it.enabled && it.url.isNotBlank() }.forEach { config ->
             rebuildRuntime(config, McpRuntimeRefreshReason.RECONCILE)
         }
@@ -417,7 +432,10 @@ class McpRegistry(
             RuntimeBuild(ticket, previousRuntime)
         }
 
-        build.previousRuntime?.close()
+        build.previousRuntime?.let {
+            resourceSubscriptions.retire(it.client)
+            it.close()
+        }
 
         val runtime = try {
             Runtime(

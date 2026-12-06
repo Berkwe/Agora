@@ -554,6 +554,9 @@ private fun McpServerEditor(
                     },
                 )
             }
+            if (!isNew && initial.transport == McpTransportType.STREAMABLE_HTTP) {
+                McpResourceSettings(initial, initial.enabled && snapshot?.status == McpConnectionStatus.CONNECTED)
+            }
             if (snapshot?.tools?.isNotEmpty() == true) {
                 SettingsGroup(
                     title = stringResource(R.string.mcp_tools_count, snapshot.tools.size),

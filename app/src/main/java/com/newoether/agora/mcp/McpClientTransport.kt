@@ -183,7 +183,7 @@ private class StreamableHttpMcpTransport(
     endpoint: String,
     customHeaders: Map<String, String>,
     protocolVersion: String,
-) : McpClientTransport {
+) : McpClientTransport, McpResourceEventTransport {
     @Volatile
     private var protocolVersion: String = protocolVersion
     private val endpoint = endpoint.toHttpUrl()
@@ -200,6 +200,12 @@ private class StreamableHttpMcpTransport(
         .readTimeout(Constants.TOOL_EXECUTION_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .writeTimeout(Constants.NETWORK_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
+
+    private val streamLock = Any()
+    private var resourceStream: Call? = null
+    private val streamClient by lazy {
+        client.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
+    }
 
     @Volatile
     private var sessionId: String? = null
@@ -233,6 +239,31 @@ private class StreamableHttpMcpTransport(
         val call = client.newCall(request).also {
             it.timeout().timeout(callTimeoutMillis, TimeUnit.MILLISECONDS)
         }
+        val resourceRequest = (envelope["method"] as? JsonPrimitive)
+            ?.contentOrNull?.startsWith("resources/") == true
+        if (resourceRequest) {
+            synchronized(streamLock) {
+                check(!closed) { "MCP transport is closed" }
+                activeCalls += call
+            }
+            try {
+                return call.runResourceCall { response ->
+                    if ((response.code == 404 || response.code == 410) && sessionId != null) {
+                        throw McpSessionExpiredException()
+                    }
+                    if (!response.isSuccessful) throw resourceHttpException(response)
+                    val source = response.body?.source() ?: throw IOException("Empty MCP resource response")
+                    val payload = if (response.header("Content-Type").orEmpty().contains("text/event-stream", true)) {
+                        readResourceSseResponse(source, json, envelope["id"])
+                    } else {
+                        readBoundedResourceJson(source, json)
+                    }
+                    payload
+                }
+            } finally {
+                activeCalls -= call
+            }
+        }
         return withContext(Dispatchers.IO) {
             call.awaitResponse(activeCalls).use { response ->
                 if ((response.code == 404 || response.code == 410) && sessionId != null) {
@@ -255,9 +286,42 @@ private class StreamableHttpMcpTransport(
         }
     }
 
+    override suspend fun streamResourceEvents(
+        generation: Long,
+        onOpen: () -> Unit,
+        onUpdated: (String) -> Unit,
+    ) {
+        val call = synchronized(streamLock) {
+            check(!closed) { "MCP transport is closed" }
+            if (sessionGeneration.get() != generation) throw McpSessionExpiredException()
+            check(resourceStream == null) { "MCP resource stream already open" }
+            guardMcpCredentials(endpoint.toString(), headers)
+            streamClient.newCall(Request.Builder()
+                .url(endpoint)
+                .header("Accept", "text/event-stream")
+                .header("Cache-Control", "no-cache")
+                .header("MCP-Protocol-Version", protocolVersion)
+                .applyMcpHeaders(headers)
+                .apply { sessionId?.let { header("Mcp-Session-Id", it) } }
+                .get()
+                .build()).also { resourceStream = it }
+        }
+        try {
+            call.readResourceEvents(json, onOpen, onUpdated)
+        } catch (error: IOException) {
+            if (sessionGeneration.get() != generation) throw McpSessionExpiredException(cause = error)
+            throw error
+        } finally {
+            synchronized(streamLock) { if (resourceStream === call) resourceStream = null }
+        }
+    }
+
     override fun resetSession() {
-        sessionId = null
-        sessionGeneration.incrementAndGet()
+        synchronized(streamLock) {
+            sessionId = null
+            sessionGeneration.incrementAndGet()
+            resourceStream?.cancel()
+        }
     }
 
     override fun updateProtocolVersion(protocolVersion: String) {
@@ -265,7 +329,10 @@ private class StreamableHttpMcpTransport(
     }
 
     override fun close() {
-        closed = true
+        synchronized(streamLock) {
+            closed = true
+            resourceStream?.cancel()
+        }
         activeCalls.toList().forEach(Call::cancel)
         activeCalls.clear()
     }

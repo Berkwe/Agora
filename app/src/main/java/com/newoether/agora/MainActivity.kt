@@ -320,6 +320,7 @@ fun MainNavigation(
     shareRequest: ShareRequest? = null,
     onShareConsumed: (String) -> Unit = {},
 ) {
+    com.newoether.agora.mcp.McpResourceInAppNotifications(viewModel)
     val appContext = LocalContext.current.applicationContext
     val motionPolicy = LocalAgoraMotionPolicy.current
     val shouldRequestNotificationPermission =

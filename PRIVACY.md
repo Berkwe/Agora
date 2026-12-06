@@ -18,6 +18,7 @@ Data leaves the device only through features you use:
 - title, transcription, image-generation, and embedding requests go to their selected providers;
 - search queries go to the selected web-search service;
 - MCP calls go to enabled MCP servers;
+- opt-in MCP resource watches open a notification stream and read selected resources from the configured server; resource contents are not sent to a model or shown in notifications;
 - Conch and SSH operations go to configured remote devices;
 - release metadata can be checked when the app starts, at most once per day;
 - the optional rating form sends only the rating, name, email, and comment you explicitly submit to `https://newoether.com/api/rating`;

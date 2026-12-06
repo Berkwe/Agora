@@ -92,6 +92,9 @@ enablement and remote-tool enablement. This rejects stale settings before asynch
 retires a runtime. Never hold a registry lock during a network call. Existing image storage,
 structured results, remote error state and cancellation propagation remain unchanged.
 
+[Agent tool permissions](agent-tool-permissions.md) additionally gate directory, search and nested
+execution; fixed definitions and configured server names are projected only within the Run scope.
+
 Only the three outer names are newly authorized by a Provider pass. Legacy individual MCP names
 remain readable in history and native archives, but must not acquire hidden execution authority.
 Keep their stored names, arguments and results unchanged. No database migration is needed.
@@ -133,3 +136,28 @@ compare serialized OpenAI Chat/Responses, Anthropic and other schema boundaries 
 changes and directory/search results, including unchanged keys/TTL/system/history prefixes. Actual
 cache-hit evidence requires reported `cached_tokens` or `cache_read_input_tokens` from an authorized
 real endpoint run; byte equality or HTTP success alone is not a measured hit.
+
+## Passive resource notifications
+
+Resource watches are explicit and owned by the existing server runtime. Local preferences save
+delivery, mapping and selection digests for the same configured endpoint; after a manual runtime
+replacement or app restart, discovery and Connect are required again. The
+server must advertise `capabilities.resources.subscribe: true`. Discover with `resources/list`
+(paginated and bounded), send `resources/subscribe` with an exact discovered URI, and consume only
+ID-less JSON-RPC `notifications/resources/updated` on a single GET at the configured Streamable HTTP
+endpoint, with its existing session, credentials and version. Legacy HTTP+SSE is unchanged. A
+resource URI is a protocol identifier, never an outbound URL or a link. The only reads are an initial
+baseline, coalesced matching invalidations and one delayed status confirmation when applicable.
+Stream loss closes the attempt; transient failures use 1–60-second bounded backoff, resubscribe and
+silently establish a fresh baseline. There is no polling, history, remote replay, or missed-event
+catchup. Turning off the watch cancels I/O and unsubscribes best effort; retiring the server runtime
+also retires its watch.
+
+Any change compares fingerprints of the exact matching content. Optional status mapping compares
+one user-specified top-level JSON scalar field in matching text content with two exact literals,
+ignoring unknown values; the first recognized status is a silent baseline. Connected transitions
+use the normal event debounce; disconnected transitions require an additional three-second window
+and one confirmation read. The URI, content, remote errors and mapping values are never included in
+notifications or in model context. Localized notifications show only the configured server label
+and the event type. In-app delivery requires a resumed Activity; Android delivery respects runtime
+permission and the resource channel. Neither mode keeps the process alive or triggers an agent.

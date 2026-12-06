@@ -66,9 +66,59 @@ internal class McpProtocolClient(
     private var initialized = false
     private var initializedGeneration: Long? = null
 
+    private var capabilities: JsonObject? = null
+
+    val resources = McpResourceProtocol(
+        prepare = {
+            mutex.withLock {
+                check(transport is McpResourceEventTransport)
+                retryAfterSessionExpiry { ensureInitializedLocked() }
+                val resources = capabilities?.get("resources") as? JsonObject
+                if (resources?.get("subscribe") != JsonPrimitive(true)) {
+                    throw McpResourceUnsupportedException()
+                }
+                checkNotNull(initializedGeneration)
+            }
+        },
+        request = { generation, method, params ->
+            mutex.withLock {
+                if (initializedGeneration != generation) throw McpSessionExpiredException()
+                try {
+                    requestLocked(method, params)
+                } catch (error: McpSessionExpiredException) {
+                    invalidateResourceSessionLocked(generation)
+                    throw error
+                }
+            }
+        },
+        stream = { generation, onOpen, onUpdated ->
+            try {
+                (transport as McpResourceEventTransport).streamResourceEvents(generation, onOpen, onUpdated)
+            } catch (error: McpSessionExpiredException) {
+                mutex.withLock { invalidateResourceSessionLocked(generation) }
+                throw error
+            }
+        },
+    )
+
+    private fun invalidateResourceSessionLocked(generation: Long) {
+        if (initializedGeneration != generation) return
+        initialized = false
+        initializedGeneration = null
+        transport.resetSession()
+    }
+
     suspend fun listTools(): List<McpRemoteTool> = mutex.withLock {
         retryAfterSessionExpiry {
             ensureInitializedLocked()
+            // Resource-only servers have no tool catalog. Keep compatibility with older servers
+            // that omit capabilities but do implement tools/list.
+            val advertised = capabilities
+            if (transport is McpResourceEventTransport &&
+                advertised?.containsKey("resources") == true && "tools" !in advertised
+            ) {
+                return@retryAfterSessionExpiry emptyList()
+            }
             val tools = mutableListOf<McpRemoteTool>()
             var cursor: String? = null
             repeat(MAX_TOOL_PAGES) {
@@ -209,6 +259,7 @@ internal class McpProtocolClient(
         if (transport.ensureReady() != generation) {
             throw McpSessionExpiredException("MCP session changed during initialization")
         }
+        capabilities = result["capabilities"] as? JsonObject
         initializedGeneration = generation
         initialized = true
     }
@@ -244,6 +295,7 @@ internal class McpProtocolClient(
                 retryAfter = (failure as? NetworkHttpException)?.retryAfter
                 when {
                     failure is McpSessionExpiredException -> false
+                    method == "resources/subscribe" || method == "resources/unsubscribe" -> false
                     failure is NetworkHttpException -> failure.statusCode in NetworkRetryPolicy.HTTP_CODES
                     // A tool call has side effects: replay it only when the server never answered
                     // and the failure was not a timeout, so the tool cannot run twice.
@@ -271,6 +323,7 @@ internal class McpProtocolClient(
             throw IOException("MCP $method returned mismatched response id")
         }
         response["error"]?.takeUnless { it is JsonNull }?.let { error ->
+            if (method.startsWith("resources/")) throw IOException("MCP $method failed")
             val errorObj = error.asObjectOrNull()
             val message = (errorObj?.get("message") as? JsonPrimitive)?.contentOrNull
                 ?: error.toString()
