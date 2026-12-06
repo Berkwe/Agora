@@ -386,10 +386,17 @@ class LocalLlamaOwnershipSourceContractTest {
             "set(GGML_NATIVE OFF CACHE BOOL \"\" FORCE)",
             "set(GGML_BACKEND_DL ON CACHE BOOL \"\" FORCE)",
             "set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL \"\" FORCE)",
-            "set(GGML_CPU_KLEIDIAI ON CACHE BOOL \"\" FORCE)",
             "set(GGML_VULKAN OFF CACHE BOOL \"\" FORCE)",
             "set(GGML_OPENMP OFF CACHE BOOL \"\" FORCE)",
         ).forEach { assertTrue(cmake.contains(it)) }
+        val kleidiAbiGate = """
+            if(ANDROID_ABI STREQUAL "arm64-v8a")
+                set(GGML_CPU_KLEIDIAI ON CACHE BOOL "" FORCE)
+            else()
+                set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
+            endif()
+        """.trimIndent()
+        assertTrue(cmake.indexOf(kleidiAbiGate) in 0 until cmake.indexOf("add_subdirectory("))
         listOf(
             "ggml-cpu-android_armv8.0_1",
             "ggml-cpu-android_armv8.2_1",
