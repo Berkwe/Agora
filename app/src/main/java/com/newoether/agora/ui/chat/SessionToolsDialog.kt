@@ -362,7 +362,7 @@ private fun groupMeta(groupTools: SessionToolGroupTools): String = when (groupTo
 }
 
 /** Mirrors `baseSettingsGroups` in SettingsScreen; MCP draws its own drawable in [GroupIcon]. */
-private fun groupIcon(group: SessionToolGroup): ImageVector = when (group) {
+internal fun groupIcon(group: SessionToolGroup): ImageVector = when (group) {
     SessionToolGroup.MEMORY -> Icons.Rounded.Description
     SessionToolGroup.SKILLS -> Icons.Rounded.Extension
     SessionToolGroup.PAST_CONVERSATIONS -> Icons.Rounded.Search
@@ -379,7 +379,7 @@ private fun groupIcon(group: SessionToolGroup): ImageVector = when (group) {
 
 /** The title of the group's settings page. */
 @Composable
-private fun groupLabel(group: SessionToolGroup): String = stringResource(
+internal fun groupLabel(group: SessionToolGroup): String = stringResource(
     when (group) {
         SessionToolGroup.MEMORY -> R.string.settings_memory
         SessionToolGroup.SKILLS -> R.string.settings_skills

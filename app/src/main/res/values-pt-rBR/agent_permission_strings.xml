@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">Permissões dos agentes</string>
+    <string name="agent_permissions_desc">Vale na próxima execução ou chamada. O acesso total ainda respeita as permissões do Agora e do sistema. O terminal pode acessar serviços fora dos controles MCP do Agora.</string>
+    <string name="agent_permissions_profiles">Perfis de permissões</string>
+    <string name="agent_permissions_parent">Agente principal</string>
+    <string name="agent_permissions_child">Subagentes</string>
+    <string name="agent_permissions_child_desc">Valem os dois perfis, o escopo autorizado ao agente principal e as configurações atuais. MCP não tem concessões iniciais.</string>
+    <string name="agent_permissions_read_only">Somente leitura</string>
+    <string name="agent_permissions_confirm">Confirmar alterações</string>
+    <string name="agent_permissions_full">Acesso total</string>
+    <string name="agent_permissions_group">%1$s: %2$s</string>
+    <string name="agent_permissions_parent_override">Exceção do agente principal. Os controles dos recursos e os bloqueios obrigatórios continuam valendo.</string>
+    <string name="agent_permissions_child_override">Exceção de subagentes. Não pode afrouxar a decisão do agente principal nem conceder acesso MCP por si só.</string>
+    <string name="agent_permissions_server_grant">Liberar servidor para subagentes</string>
+    <string name="agent_permissions_server_grant_desc">Abrange todas as ferramentas deste servidor, incluindo as adicionadas depois. As restrições por ferramenta continuam valendo.</string>
+    <string name="agent_permissions_tool_grant_desc">Concede esta ferramenta aos subagentes. A concessão do servidor também a inclui.</string>
+    <string name="agent_permissions_inherit">Usar perfil</string>
+    <string name="agent_permissions_allow">Permitir</string>
+    <string name="agent_permissions_ask">Perguntar antes</string>
+    <string name="agent_permissions_deny">Bloquear</string>
+    <string name="agent_permissions_no_grant">Sem concessão</string>
+    <string name="agent_permissions_effective">Decisão do perfil atual: %1$s</string>
+</resources>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">Agent Permissions</string>
+    <string name="agent_permissions_desc">Applies at the next run or tool call. Full access still follows Agora and OS permissions. Shell can reach services outside Agora’s MCP controls.</string>
+    <string name="agent_permissions_profiles">Permission Profiles</string>
+    <string name="agent_permissions_parent">Main Agent</string>
+    <string name="agent_permissions_child">Subagents</string>
+    <string name="agent_permissions_child_desc">A child is restricted by both profiles, the parent’s admitted scope, and current settings. MCP starts with no grants.</string>
+    <string name="agent_permissions_read_only">Read Only</string>
+    <string name="agent_permissions_confirm">Confirm Changes</string>
+    <string name="agent_permissions_full">Full Access</string>
+    <string name="agent_permissions_group">%1$s: %2$s</string>
+    <string name="agent_permissions_parent_override">Main agent override. Feature switches and hard blocks still apply.</string>
+    <string name="agent_permissions_child_override">Subagent override. Cannot loosen the main agent’s decision or grant MCP access by itself.</string>
+    <string name="agent_permissions_server_grant">Grant Server Access to Subagents</string>
+    <string name="agent_permissions_server_grant_desc">Covers all tools on this server, including tools added later. Tool restrictions still apply.</string>
+    <string name="agent_permissions_tool_grant_desc">Grant this individual tool to subagents. A server grant also includes it.</string>
+    <string name="agent_permissions_inherit">Use Profile</string>
+    <string name="agent_permissions_allow">Allow</string>
+    <string name="agent_permissions_ask">Ask First</string>
+    <string name="agent_permissions_deny">Block</string>
+    <string name="agent_permissions_no_grant">No Grant</string>
+    <string name="agent_permissions_effective">Current profile decision: %1$s</string>
+</resources>

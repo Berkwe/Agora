@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">Permisos de agentes</string>
+    <string name="agent_permissions_desc">Se aplica en la próxima ejecución o llamada. El acceso completo respeta los permisos de Agora y del sistema. La terminal puede acceder a servicios fuera de los controles MCP de Agora.</string>
+    <string name="agent_permissions_profiles">Perfiles de permisos</string>
+    <string name="agent_permissions_parent">Agente principal</string>
+    <string name="agent_permissions_child">Subagentes</string>
+    <string name="agent_permissions_child_desc">Se aplican ambos perfiles, el alcance autorizado al agente principal y la configuración actual. MCP no tiene permisos iniciales.</string>
+    <string name="agent_permissions_read_only">Solo lectura</string>
+    <string name="agent_permissions_confirm">Confirmar cambios</string>
+    <string name="agent_permissions_full">Acceso completo</string>
+    <string name="agent_permissions_group">%1$s: %2$s</string>
+    <string name="agent_permissions_parent_override">Excepción del agente principal. Se mantienen los ajustes de funciones y los bloqueos obligatorios.</string>
+    <string name="agent_permissions_child_override">Excepción de subagentes. No puede anular la decisión del agente principal ni conceder acceso a MCP por sí sola.</string>
+    <string name="agent_permissions_server_grant">Conceder acceso al servidor a subagentes</string>
+    <string name="agent_permissions_server_grant_desc">Incluye todas las herramientas de este servidor, incluso las que se añadan después. Se mantienen las restricciones de cada herramienta.</string>
+    <string name="agent_permissions_tool_grant_desc">Concede acceso a esta herramienta. El permiso global del servidor también la incluye.</string>
+    <string name="agent_permissions_inherit">Usar perfil</string>
+    <string name="agent_permissions_allow">Permitir</string>
+    <string name="agent_permissions_ask">Preguntar primero</string>
+    <string name="agent_permissions_deny">Bloquear</string>
+    <string name="agent_permissions_no_grant">Sin permiso</string>
+    <string name="agent_permissions_effective">Decisión del perfil actual: %1$s</string>
+</resources>

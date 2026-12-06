@@ -283,6 +283,7 @@ internal val baseSettingsGroups = listOf(
         SettingsCategory("automation", R.string.settings_automation, R.string.settings_automation_desc, Icons.Rounded.Repeat),
         SettingsCategory("todo", R.string.settings_todo, R.string.settings_todo_desc, Icons.Rounded.Checklist),
         SettingsCategory("subagents", R.string.settings_subagents, R.string.settings_subagents_desc, Icons.Rounded.AccountTree),
+        SettingsCategory("agent_permissions", R.string.agent_permissions_title, R.string.agent_permissions_desc, Icons.Rounded.Lock),
         SettingsCategory("interaction", R.string.settings_interaction, R.string.settings_interaction_desc, Icons.Rounded.QuestionAnswer),
     )),
     SettingsGroupData(titleRes = R.string.settings_group_network, items = listOf(

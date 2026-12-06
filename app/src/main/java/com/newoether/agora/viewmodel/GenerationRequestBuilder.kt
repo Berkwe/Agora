@@ -8,6 +8,8 @@ import com.newoether.agora.api.ProviderRequestResolver
 import com.newoether.agora.api.util.prepareMessages
 import com.newoether.agora.api.util.tokens.ContextCostModels
 import com.newoether.agora.api.util.tokens.CostModelContextEstimator
+import com.newoether.agora.data.AgentMcpGrant
+import com.newoether.agora.data.AgentToolCeiling
 import com.newoether.agora.data.ConversationSettings
 import com.newoether.agora.data.MemoryManager
 import com.newoether.agora.data.SkillManager
@@ -287,6 +289,7 @@ class GenerationRequestBuilder(
                             effectiveSettings.lowContextModeEnabled == true
                         ),
         )
+        val ceiling = captureAgentToolCeiling(conversation)
         val compactPreserveSystemPrompt = settings.contextCompactPreserveSystemPrompt.value
         // Preserve Context reuses the ordinary model so the request prefix can hit the prompt
         // cache; a separate Compact model only applies to the legacy replace-the-prompt mode.
@@ -382,6 +385,8 @@ class GenerationRequestBuilder(
             generationConfig = compactGenerationConfig,
             providerInstances = providerInstances,
             generationContext = compactGenerationContext.copy(
+                subagentCaller = isSubagent,
+                agentToolCeiling = ceiling,
                 webSearchApiKeys = context.webSearchApiKeys.toMap(),
                 shellDevices = context.shellDevices.toList(),
             ),
@@ -393,6 +398,8 @@ class GenerationRequestBuilder(
             config = ordinaryConfig,
             context = context.copy(
                 automationCaller = automationCaller,
+                subagentCaller = isSubagent,
+                agentToolCeiling = ceiling,
                 subagentToolsEnabled = context.subagentToolsEnabled && !isSubagent,
                 accessPastConversations = context.accessPastConversations && !isSubagent,
                 webSearchApiKeys = context.webSearchApiKeys.toMap(),
@@ -449,6 +456,8 @@ class GenerationRequestBuilder(
         val conversation = convRepo.getConversation(conversationId)
         val isSubagent = conversation?.parentConversationId != null
         val projectionContext = context.copy(
+            subagentCaller = isSubagent,
+            agentToolCeiling = captureAgentToolCeiling(conversation),
             subagentToolsEnabled = context.subagentToolsEnabled && !isSubagent,
             accessPastConversations = context.accessPastConversations && !isSubagent,
             webSearchApiKeys = context.webSearchApiKeys.toMap(),
@@ -633,6 +642,22 @@ class GenerationRequestBuilder(
             transcriptionBaseUrl = resolveTranscriptionBaseUrl(transcriptionModel)
         )
         return Pair(config, genCtx)
+    }
+
+    private suspend fun captureAgentToolCeiling(conversation: ChatEntity?): AgentToolCeiling {
+        val isChild = conversation?.parentConversationId != null
+        val current = settings.agentToolPermissions.value.ceiling(isChild)
+        if (!isChild) return current
+        // A durable child may be opened, scheduled, or drained without its original parent in RAM.
+        val childId = checkNotNull(conversation).id
+        val inherited = settings.conversationSettings.value[childId]?.delegatedToolCeiling
+            ?: convRepo.getConversationSettingsTransfer(childId)?.settingsJson?.let { raw ->
+                kotlinx.serialization.json.Json.decodeFromString<ConversationSettings>(raw).delegatedToolCeiling
+            }
+        // Legacy and imported children have no durable grant, so they cannot gain MCP implicitly.
+        return current.intersect(inherited ?: AgentToolCeiling(
+            mcpScopes = listOf(AgentMcpGrant(emptySet(), emptySet())),
+        ))
     }
 
     private data class PromptSettingsSnapshot(

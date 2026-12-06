@@ -23,6 +23,7 @@ internal fun webShellInteraction(
     put("server", pending.server)
     put("summary", pending.summary)
     put("description", pending.description)
+    if (pending.oneShot) put("oneShot", true)
     pending.detail?.let { put("detail", webShellActionDetail(it)) }
 }
 

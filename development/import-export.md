@@ -320,6 +320,8 @@ Settings `REPLACE` import unless a separate selected category owns it:
   Nullable conversation/New Chat overrides are separate conversation-scoped settings and therefore
   travel only with their conversation; a null override continues to inherit the destination device's
   current Local Provider default.
+- Agent tool permission profiles and durable delegation ceilings. Neither Settings nor conversation
+  archives carry or establish these device-local execution grants.
 - Sandbox enabled/shared-storage state, sandbox files, and pending/runtime Sandbox attachment state.
 - Developer Options, first-launch/onboarding/rating state, message counters, and other installation
   lifecycle metadata.

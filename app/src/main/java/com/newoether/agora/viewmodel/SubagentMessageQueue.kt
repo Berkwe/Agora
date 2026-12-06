@@ -45,6 +45,11 @@ internal class SubagentMessageQueue(
             }
             val context = parentContext.copy(
                 conversationId = id,
+                subagentCaller = true,
+                agentToolCeiling = parentContext.agentToolCeiling.intersect(captured.context.agentToolCeiling),
+                mcpToolsEnabled = parentContext.mcpToolsEnabled && captured.context.mcpToolsEnabled,
+                shellEnabled = parentContext.shellEnabled && captured.context.shellEnabled,
+                disabledToolGroups = parentContext.disabledToolGroups + captured.context.disabledToolGroups,
                 toolEffectIdentity = null,
                 todoEnabled = parentContext.todoEnabled && captured.context.todoEnabled,
                 subagentToolsEnabled = false,

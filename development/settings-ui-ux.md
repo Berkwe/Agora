@@ -778,3 +778,13 @@ in the existing editor. Source links retain the established external-link icon a
 - Verification covers successful responses with/without messages, invalid optional payloads,
   rejection, duplicate IDs, runtime package metadata, plain-text dialog dismissal, and preservation
   of existing submission cleanup. Real-device visual acceptance remains owner-tested.
+
+## Agent Permissions
+
+Tools → Agent Permissions uses the shared collapsing Settings surface, named groups and
+immediate-save dropdown rows. The main and subagent profiles appear first, followed by built-in
+tool exceptions in the existing session-tool groups and separate MCP groups per configured server.
+Each MCP group distinguishes server-wide grants, individual tool grants and profile exceptions.
+A grant does not bypass either profile or global setting. An exception is not a grant. Never show
+MCP endpoints, headers or tokens in this surface. Approval cards for a one-shot decision reuse the
+ordinary interaction deck, but do not display or accept the session-wide trust option.

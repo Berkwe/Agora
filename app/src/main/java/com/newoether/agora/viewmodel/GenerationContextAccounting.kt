@@ -21,9 +21,9 @@ internal class GenerationContextAccounting(
             systemPrompt = config.effectiveSystemPrompt,
             tools = definitions(config, context),
             initialUserPrompt = config.initialUserPrompt,
-            codeExecutionEnabled = config.codeExecutionEnabled,
-            googleSearchEnabled = config.googleSearchEnabled,
-            openAiWebSearchEnabled = config.openAiWebSearchEnabled,
+            codeExecutionEnabled = config.codeExecutionEnabled && context.allowsHostedTool("provider_code_execution"),
+            googleSearchEnabled = config.googleSearchEnabled && context.allowsHostedTool("provider_google_search"),
+            openAiWebSearchEnabled = config.openAiWebSearchEnabled && context.allowsHostedTool("provider_openai_web_search"),
         )
 
     fun fixedContextComposition(
@@ -35,9 +35,9 @@ internal class GenerationContextAccounting(
         systemPrompt = config.effectiveSystemPrompt,
         tools = definitions(config, context),
         initialUserPrompt = config.initialUserPrompt,
-        codeExecutionEnabled = config.codeExecutionEnabled,
-        googleSearchEnabled = config.googleSearchEnabled,
-        openAiWebSearchEnabled = config.openAiWebSearchEnabled,
+        codeExecutionEnabled = config.codeExecutionEnabled && context.allowsHostedTool("provider_code_execution"),
+        googleSearchEnabled = config.googleSearchEnabled && context.allowsHostedTool("provider_google_search"),
+        openAiWebSearchEnabled = config.openAiWebSearchEnabled && context.allowsHostedTool("provider_openai_web_search"),
     )
 
     fun includesAssistantReasoning(config: GenerationConfig, context: GenerationContext): Boolean =
@@ -60,9 +60,9 @@ internal class GenerationContextAccounting(
             anthropicCacheEnabled = config.anthropicCacheEnabled,
             anthropicCacheTtl = config.anthropicCacheTtl,
             maxContextWindow = config.maxContextWindow,
-            codeExecutionEnabled = config.codeExecutionEnabled,
-            googleSearchEnabled = config.googleSearchEnabled,
-            openAiWebSearchEnabled = config.openAiWebSearchEnabled,
+            codeExecutionEnabled = config.codeExecutionEnabled && context.allowsHostedTool("provider_code_execution"),
+            googleSearchEnabled = config.googleSearchEnabled && context.allowsHostedTool("provider_google_search"),
+            openAiWebSearchEnabled = config.openAiWebSearchEnabled && context.allowsHostedTool("provider_openai_web_search"),
             tools = tools,
             includeImages = true,
             includeAssistantReasoning = includesAssistantReasoning(config, context),
@@ -76,9 +76,9 @@ internal class GenerationContextAccounting(
             systemPrompt = resolvedRequest.systemPrompt,
             tools = tools,
             initialUserPrompt = config.initialUserPrompt,
-            codeExecutionEnabled = config.codeExecutionEnabled,
-            googleSearchEnabled = config.googleSearchEnabled,
-            openAiWebSearchEnabled = config.openAiWebSearchEnabled,
+            codeExecutionEnabled = config.codeExecutionEnabled && context.allowsHostedTool("provider_code_execution"),
+            googleSearchEnabled = config.googleSearchEnabled && context.allowsHostedTool("provider_google_search"),
+            openAiWebSearchEnabled = config.openAiWebSearchEnabled && context.allowsHostedTool("provider_openai_web_search"),
         )
     }
 }

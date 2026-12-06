@@ -20,11 +20,9 @@ import kotlinx.serialization.json.encodeToStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.UUID
-import java.util.zip.CRC32
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
 
@@ -224,22 +222,6 @@ class DataExporter(
         }
     }
 
-    private class SourceChecksum(val size: Long, val crc: Long)
-
-    /** Reads [input] to its end once to learn the size and CRC a stored entry must declare. */
-    private fun checksumOf(input: InputStream): SourceChecksum = input.use { stream ->
-        val crc = CRC32()
-        val buffer = ByteArray(MEDIA_BUFFER_BYTES)
-        var total = 0L
-        while (true) {
-            val count = stream.read(buffer)
-            if (count < 0) break
-            crc.update(buffer, 0, count)
-            total += count
-        }
-        SourceChecksum(total, crc.value)
-    }
-
     /**
      * Messages without any of these keys reference no media, so the media pass can skip decoding
      * them. Tool image metadata sits inside the escaped toolCallJson string, hence the bare name.
@@ -303,7 +285,8 @@ class DataExporter(
                                         selectedRunBranchesJson = conversation.selectedRunBranchesJson,
                                         draftText = conversation.draftText,
                                         draftAttachments = conversation.draftAttachments,
-                                        conversationSettings = conversationSettings[conversation.id],
+                                        conversationSettings = conversationSettings[conversation.id]?.copy(delegatedToolCeiling = null)
+                                            ?.takeUnless(ConversationSettings::isAllNull),
                                     ),
                                 ),
                             )
@@ -446,7 +429,7 @@ class DataExporter(
                 openImageStream(source)
             } catch (_: Exception) {
                 null
-            }?.let(::checksumOf) ?: return null
+            }?.let { checksumOf(it, MEDIA_BUFFER_BYTES) } ?: return null
             val input = try {
                 openImageStream(source)
             } catch (_: Exception) {

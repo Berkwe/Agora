@@ -382,6 +382,7 @@ internal fun SettingsDestination(
         "interaction" -> SettingsInteractionPage(viewModel, onBack)
         "todo" -> SettingsTodoPage(viewModel, onBack)
         "subagents" -> SettingsSubagentPage(viewModel, onBack)
+        "agent_permissions" -> SettingsAgentPermissionsPage(viewModel, onBack)
         "mcp" -> SettingsMcpPage(viewModel, onBack)
         "automation" -> SettingsAutomationPage(viewModel, onBack)
         "proxy" -> SettingsProxyPage(viewModel, onBack)

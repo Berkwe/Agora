@@ -2,6 +2,12 @@ package com.newoether.agora.mcp
 
 import android.content.Context
 import com.newoether.agora.data.McpServerConfig
+import com.newoether.agora.data.AgentToolCeiling
+import com.newoether.agora.data.AgentToolDecision
+import com.newoether.agora.data.McpToolScope
+import com.newoether.agora.viewmodel.GenerationContext
+import com.newoether.agora.viewmodel.authorizeAgentTool
+import com.newoether.agora.viewmodel.currentAgentToolCeiling
 import com.newoether.agora.data.repository.SettingsRepository
 import com.newoether.agora.tool.ToolExecutionResult
 import com.newoether.agora.tool.ToolImageStore
@@ -103,6 +109,7 @@ class McpRegistry(
     private val settings: SettingsRepository,
     private val scope: CoroutineScope,
     private val workDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val confirmAgentTool: (suspend (String, String, String?) -> Boolean)? = null,
 ) {
     companion object {
         private const val INITIAL_RETRY_MS = 5_000L
@@ -179,11 +186,16 @@ class McpRegistry(
         settings.mcpServers.value.filter(McpServerConfig::enabled).sortedBy(McpServerConfig::id)
             .map { it.id to it.name.ifBlank { "MCP server" } }
 
-    fun listServers(limit: Int = 20, offset: Int = 0): String {
+    fun listServers(
+        limit: Int = 20,
+        offset: Int = 0,
+        includeServer: (String) -> Boolean = { true },
+        includeTool: (McpToolDescriptor) -> Boolean = { true },
+    ): String {
         val servers = synchronized(lock) {
             val configs = settings.mcpServers.value.associateBy(McpServerConfig::id)
-            val counts = enabledToolsLocked(configs).groupingBy(McpToolDescriptor::serverId).eachCount()
-            configs.values.filter(McpServerConfig::enabled).sortedBy(McpServerConfig::id).map { config ->
+            val counts = enabledToolsLocked(configs).filter(includeTool).groupingBy(McpToolDescriptor::serverId).eachCount()
+            configs.values.filter { it.enabled && includeServer(it.id) }.sortedBy(McpServerConfig::id).map { config ->
                 buildJsonObject {
                     put("server_id", config.id)
                     put("server_name", config.name.ifBlank { "MCP server" })
@@ -200,18 +212,20 @@ class McpRegistry(
         serverId: String? = null,
         limit: Int = 5,
         offset: Int = 0,
+        includeServer: (String) -> Boolean = { true },
+        includeTool: (McpToolDescriptor) -> Boolean = { true },
     ): ToolExecutionResult {
         val tools = synchronized(lock) {
             val configs = settings.mcpServers.value.associateBy(McpServerConfig::id)
             if (serverId != null) {
-                val config = configs[serverId]?.takeIf(McpServerConfig::enabled)
+                val config = configs[serverId]?.takeIf { it.enabled && includeServer(it.id) }
                     ?: return scopeError("invalid_server")
                 val status = currentStatusLocked(config)
                 if (status != McpConnectionStatus.CONNECTED || runtimes[serverId]?.config != config) {
                     return scopeError("server_unavailable", status)
                 }
             }
-            enabledToolsLocked(configs)
+            enabledToolsLocked(configs).filter(includeTool)
         }
         return ToolExecutionResult(searchMcpTools(tools, query, serverId, limit, offset))
     }
@@ -268,33 +282,61 @@ class McpRegistry(
         }
     }
 
-    suspend fun execute(publicName: String, arguments: String): ToolExecutionResult {
+    internal suspend fun authorizeDiscovery(name: String, arguments: String, ctx: GenerationContext): AgentToolCeiling? {
+        if (!mcpEntryEnabled(ctx)) return null
+        val approved = authorizeAgentTool(ctx, name, name, arguments, settings::currentAgentToolCeiling, confirmAgentTool)
+        if (approved == AgentToolDecision.DENY || !mcpEntryEnabled(ctx)) return null
+        val current = settings.currentAgentToolCeiling(ctx)
+        val decision = current.decision(name)
+        return current.takeIf {
+            it.hasMcpScope() && (decision == AgentToolDecision.ALLOW || decision == approved)
+        }
+    }
+
+    private fun mcpEntryEnabled(ctx: GenerationContext): Boolean =
+        ctx.mcpToolsEnabled && "mcp" !in ctx.disabledToolGroups && settings.mcpToolsEnabled.value
+
+    internal suspend fun execute(publicName: String, arguments: String, ctx: GenerationContext): ToolExecutionResult {
         val args = runCatching { json.parseToJsonElement(arguments).asObjectOrNull() }
             .getOrNull()
             ?: return ToolExecutionResult(
                 "MCP tool '$publicName' requires a complete JSON object",
                 isError = true,
             )
+        if (!mcpEntryEnabled(ctx)) return ToolExecutionResult("MCP tool permission denied", isError = true)
         // Resolve permission and runtime together immediately before dispatch. Settings may have
         // changed before their asynchronous reconcile job has retired the old runtime.
-        val target = synchronized(lock) {
+        fun resolveTarget() = synchronized(lock) {
             val configs = settings.mcpServers.value.associateBy(McpServerConfig::id)
             snapshots.value.values.asSequence().flatMap { snapshot ->
                 snapshot.tools.asSequence().map { snapshot to it }
-            }.firstNotNullOfOrNull { (snapshot, tool) ->
+            }.mapNotNull { (snapshot, tool) ->
                 val runtime = runtimes[tool.serverId]
                 if (tool.publicName == publicName && runtime != null &&
                     isMcpToolAvailable(tool, configs[tool.serverId], runtime.config, snapshot.status)
                 ) tool to runtime else null
-            }
-        } ?: return ToolExecutionResult(
+            }.take(2).toList().singleOrNull()
+        }
+        val (descriptor, runtime) = resolveTarget() ?: return ToolExecutionResult(
             "Unknown, disabled or disconnected MCP tool: $publicName",
             isError = true,
         )
-        val (descriptor, runtime) = target
-
+        val scope = McpToolScope(descriptor.serverId, descriptor.remote.name)
         return try {
-            val payload = runtime.client.callTool(descriptor.remote.name, args)
+            val permissionAtApproval = authorizeAgentTool(
+                ctx, "mcp_call_tool", "MCP ${JsonPrimitive(scope.serverId)} / ${JsonPrimitive(scope.toolName)}", arguments,
+                settings::currentAgentToolCeiling, confirmAgentTool, scope,
+            )
+            if (permissionAtApproval == AgentToolDecision.DENY || !mcpEntryEnabled(ctx) || resolveTarget() != (descriptor to runtime)) {
+                return ToolExecutionResult("MCP tool permission denied or target changed", isError = true)
+            }
+            val payload = runtime.client.callTool(descriptor.remote.name, args) {
+                // The client may wait on its mutex/session initialization. Revalidate after both.
+                val latest = settings.currentAgentToolCeiling(ctx).decision("mcp_call_tool", scope)
+                mcpEntryEnabled(ctx) && resolveTarget() == (descriptor to runtime) &&
+                    (latest == AgentToolDecision.ALLOW ||
+                        (latest == AgentToolDecision.ASK && permissionAtApproval == AgentToolDecision.ASK))
+            }
             val attachments = withContext(Dispatchers.IO) {
                 payload.images.map { image ->
                     imageStore.persistBase64(

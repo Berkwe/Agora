@@ -215,6 +215,8 @@ class SettingsRepository(
     fun setSubagentRecommendedModel(model: String?) = scope.launch { settingsManager.saveSubagentRecommendedModel(model) }
     suspend fun getSubagentModelIds(): Set<String> = settingsManager.subagentModelIds.first()
     val shellDevices: StateFlow<List<ShellDeviceConfig>> = publication.hot(settingsManager.shellDevices, emptyList())
+    val agentToolPermissions = agentToolPermissionsFlow()
+    internal suspend fun readAgentToolPermissions() = settingsManager.readAgentToolPermissions()
     val mcpToolsEnabled: StateFlow<Boolean> = mcpToolsEnabledFlow()
     val mcpServers: StateFlow<List<McpServerConfig>> = publication.hot(settingsManager.mcpServers, emptyList())
     val sandboxEnabled: StateFlow<Boolean> = publication.hot(settingsManager.sandboxEnabled, false)

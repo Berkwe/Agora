@@ -1,8 +1,10 @@
 package com.newoether.agora.automation
 
+import com.newoether.agora.viewmodel.currentAgentToolCeiling
+import com.newoether.agora.viewmodel.mcpDelegationCeiling
 import com.newoether.agora.data.local.ChatEntity
-import com.newoether.agora.data.repository.getSubagentThinking
 import com.newoether.agora.data.subagentConversationSettings
+import com.newoether.agora.data.repository.getSubagentThinking
 import com.newoether.agora.data.repository.*
 import com.newoether.agora.model.RunEffectIdentity
 import com.newoether.agora.model.SubagentCompletion
@@ -68,6 +70,10 @@ class SubagentManager(
             systemPromptId = parent.systemPromptId, origin = "subagent",
             parentConversationId = parent.id,
         )
+        val delegationCeiling = settings.currentAgentToolCeiling(ctx).intersect(
+            ctx.mcpDelegationCeiling(),
+        ).intersect(settings.agentToolPermissions.value.ceiling(isChild = true))
+        check(!delegationCeiling.denyAll) { "Agent tool permissions are unavailable" }
         val releaseAdmission = coordinator.reserveSubagentGeneration(parent.id, id)
         try {
             scope.coroutineContext.ensureActive()
@@ -76,7 +82,11 @@ class SubagentManager(
                 subagentConversationSettings(
                     inherited = settings.conversationSettings.value[parent.id],
                     thinking = settings.getSubagentThinking(modelId),
-                )?.let { Json.encodeToString(it) },
+                ).let { inherited ->
+                    Json.encodeToString((inherited ?: com.newoether.agora.data.ConversationSettings()).copy(
+                        delegatedToolCeiling = delegationCeiling,
+                    ))
+                },
                 maxSubagents = settings.getSubagentMaxTotal(),
             )
             currentCoroutineContext().ensureActive()

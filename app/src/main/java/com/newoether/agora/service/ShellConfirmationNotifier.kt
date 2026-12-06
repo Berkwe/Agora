@@ -66,18 +66,28 @@ object ShellConfirmationNotifier {
 
     private fun showPrompt(context: Context, pending: ShellConfirmationController.PendingShellCommand, sessionId: String) {
         createChannel(context)
-        val summary = pending.summary.lineSequence().first().take(SUMMARY_MAX_CHARS)
+        val summary = if (pending.oneShot) pending.server.take(SUMMARY_MAX_CHARS)
+            else pending.summary.lineSequence().first().take(SUMMARY_MAX_CHARS)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(if (pending.phone) pending.server
-                else context.getString(R.string.shell_confirm_title, pending.server))
+            .setContentTitle(when {
+                pending.oneShot -> context.getString(R.string.interaction_approval)
+                pending.phone -> pending.server
+                else -> context.getString(R.string.shell_confirm_title, pending.server)
+            })
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openAppIntent(context, pending.conversationId))
-            .addAction(0, context.getString(R.string.shell_confirm_allow), actionIntent(context, pending.id, ACTION_ALLOW, sessionId))
-            .addAction(0, context.getString(R.string.shell_confirm_deny), actionIntent(context, pending.id, ACTION_DENY, sessionId))
+            .apply {
+                // One-shot approval requires inspecting the exact call in the app. Do not expose
+                // its arguments or an Allow shortcut in the system notification.
+                if (!pending.oneShot) addAction(0, context.getString(R.string.shell_confirm_allow),
+                    actionIntent(context, pending.id, ACTION_ALLOW, sessionId))
+                addAction(0, context.getString(R.string.shell_confirm_deny),
+                    actionIntent(context, pending.id, ACTION_DENY, sessionId))
+            }
             .build()
         try {
             context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)

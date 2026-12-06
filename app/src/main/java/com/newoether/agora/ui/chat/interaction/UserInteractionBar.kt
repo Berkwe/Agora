@@ -360,7 +360,7 @@ internal fun InteractionDeck(
                             if (active) onShellDecision(
                                 current.pending.id,
                                 allow,
-                                allow && alwaysAllow[current.pending.id] == true,
+                                allow && !current.pending.oneShot && alwaysAllow[current.pending.id] == true,
                             )
                         },
                     )
@@ -410,7 +410,7 @@ private fun ShellBody(
             when (val detail = pending.detail) {
                 is ShellActionDetail.Write -> ShellWriteDetail(detail)
                 is ShellActionDetail.Edit -> ShellEditDetail(detail)
-                null -> if (pending.phone) Text(
+                null -> if (pending.phone || pending.oneShot) Text(
                     text = pending.summary,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -421,6 +421,7 @@ private fun ShellBody(
             }
         }
     }
+    if (pending.oneShot) return
     Spacer(Modifier.height(10.dp))
     Row(
         modifier = Modifier

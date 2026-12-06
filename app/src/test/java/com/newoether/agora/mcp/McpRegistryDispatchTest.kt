@@ -1,6 +1,8 @@
 package com.newoether.agora.mcp
 
 import android.content.Context
+import com.newoether.agora.data.AgentToolPermissions
+import com.newoether.agora.viewmodel.GenerationContext
 import com.newoether.agora.data.McpServerConfig
 import com.newoether.agora.data.repository.SettingsRepository
 import com.newoether.agora.model.ToolImageAttachment
@@ -53,6 +55,7 @@ class McpRegistryDispatchTest {
         description = "A fixture tool",
         inputSchema = Json.parseToJsonElement("""{"type":"object","properties":{}}""").jsonObject,
     )
+    private val agentContext = GenerationContext(mcpToolsEnabled = true)
     private val publicName = publicMcpToolName(server.id, remote.name)
 
     @Before
@@ -62,7 +65,7 @@ class McpRegistryDispatchTest {
         every { DebugLog.e(any(), any(), any()) } just Runs
         every { anyConstructed<McpProtocolClient>().close() } just Runs
         coEvery { anyConstructed<McpProtocolClient>().listTools() } returns listOf(remote)
-        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any()) } returns McpCallPayload(
+        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) } returns McpCallPayload(
             textParts = listOf("Completed"),
             images = emptyList(),
             structuredContent = null,
@@ -81,7 +84,7 @@ class McpRegistryDispatchTest {
         val (registry) = connectedRegistry()
         val arguments = """{"fields":[{"enabled":true,"value":null}],"data":{"text/plain":"hello"}}"""
 
-        val result = registry.execute(publicName, arguments)
+        val result = registry.execute(publicName, arguments, agentContext)
 
         assertFalse(result.isError)
         assertEquals("Completed", result.text)
@@ -89,8 +92,20 @@ class McpRegistryDispatchTest {
             anyConstructed<McpProtocolClient>().callTool(
                 remote.name,
                 Json.parseToJsonElement(arguments).jsonObject,
+                any(),
             )
         }
+    }
+
+    @Test fun `direct calls enforce child default deny and exact tool scope`() = runTest {
+        val (registry) = connectedRegistry()
+        val scoped = AgentToolPermissions(subagentMcpScope = setOf(
+            com.newoether.agora.data.McpToolScope(server.id, "another_tool"),
+        ))
+        val child = agentContext.copy(subagentCaller = true, agentToolCeiling = scoped.ceiling(true))
+        assertTrue(registry.execute(publicName, "{}", child).isError)
+        assertTrue(registry.execute(publicName, "{}", agentContext.copy(subagentCaller = true)).isError)
+        coVerify(exactly = 0) { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) }
     }
 
     @Test
@@ -115,16 +130,16 @@ class McpRegistryDispatchTest {
     fun `unknown target and malformed arguments never dispatch to connected client`() = runTest {
         val (registry) = connectedRegistry()
 
-        val unknown = registry.execute(publicMcpToolName(server.id, "unknown_tool"), "{}")
+        val unknown = registry.execute(publicMcpToolName(server.id, "unknown_tool"), "{}", agentContext)
         assertTrue(unknown.isError)
         assertTrue(unknown.text.contains("Unknown, disabled or disconnected"))
         listOf("{", "[]", "null", "true", "\"{}\"").forEach { arguments ->
-            val result = registry.execute(publicName, arguments)
+            val result = registry.execute(publicName, arguments, agentContext)
             assertTrue("Should reject $arguments", result.isError)
             assertTrue(result.text.contains("requires a complete JSON object"))
         }
 
-        coVerify(exactly = 0) { anyConstructed<McpProtocolClient>().callTool(any(), any()) }
+        coVerify(exactly = 0) { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) }
     }
 
     @Test
@@ -132,12 +147,12 @@ class McpRegistryDispatchTest {
         val (registry) = connectedRegistry()
         val connected = registry.snapshots.value[server.id]
         var attempts = 0
-        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any()) } answers {
+        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) } answers {
             if (++attempts == 1) throw IOException("unexpected end of stream")
             McpCallPayload(listOf("Recovered"), emptyList(), null, false)
         }
 
-        val failure = registry.execute(publicName, "{}")
+        val failure = registry.execute(publicName, "{}", agentContext)
         assertTrue(failure.isError)
         assertTrue(failure.text.contains("unexpected end of stream"))
         assertSame(connected, registry.snapshots.value[server.id])
@@ -146,27 +161,27 @@ class McpRegistryDispatchTest {
         runCurrent()
         assertSame(connected, registry.snapshots.value[server.id])
 
-        val next = registry.execute(publicName, "{}")
+        val next = registry.execute(publicName, "{}", agentContext)
         assertFalse(next.isError)
         assertEquals("Recovered", next.text)
-        coVerify(exactly = 2) { anyConstructed<McpProtocolClient>().callTool(any(), any()) }
+        coVerify(exactly = 2) { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) }
         coVerify(exactly = 1) { anyConstructed<McpProtocolClient>().listTools() }
     }
 
     @Test
     fun `repeated invocation failures never reload the catalog or hide the actual error`() = runTest {
         val (registry) = connectedRegistry()
-        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any()) } throws
+        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) } throws
             IOException("Fixture connection is offline")
 
         repeat(2) {
-            val failure = registry.execute(publicName, "{}")
+            val failure = registry.execute(publicName, "{}", agentContext)
             assertTrue(failure.isError)
             assertTrue(failure.text.contains("Fixture connection is offline"))
             runCurrent()
         }
         assertEquals(McpConnectionStatus.CONNECTED, registry.snapshots.value[server.id]?.status)
-        coVerify(exactly = 2) { anyConstructed<McpProtocolClient>().callTool(any(), any()) }
+        coVerify(exactly = 2) { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) }
         coVerify(exactly = 1) { anyConstructed<McpProtocolClient>().listTools() }
     }
 
@@ -175,12 +190,12 @@ class McpRegistryDispatchTest {
         val (registry, configs) = connectedRegistry()
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any()) } coAnswers {
+        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) } coAnswers {
             started.complete(Unit)
             release.await()
             throw IOException("Old request failed")
         }
-        val call = async { registry.execute(publicName, "{}") }
+        val call = async { registry.execute(publicName, "{}", agentContext) }
         started.await()
         configs.value = listOf(server.copy(url = "https://replacement-fixture.invalid/mcp"))
         runCurrent()
@@ -200,12 +215,12 @@ class McpRegistryDispatchTest {
         } throws IOException("Image could not be stored")
         val (registry) = connectedRegistry()
         val connected = registry.snapshots.value[server.id]
-        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any()) } returns McpCallPayload(
+        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) } returns McpCallPayload(
             textParts = emptyList(), images = listOf(McpImagePayload("aW1hZ2U=", "image/png")),
             structuredContent = null, isError = false,
         )
 
-        val result = registry.execute(publicName, "{}")
+        val result = registry.execute(publicName, "{}", agentContext)
         assertTrue(result.isError)
         assertTrue(result.text, result.text.contains("Image could not be stored"))
         runCurrent()
@@ -220,10 +235,10 @@ class McpRegistryDispatchTest {
     fun `client cancellation propagates without marking connection failed or retrying`() = runTest {
         val (registry) = connectedRegistry()
         val cancellation = CancellationException("Fixture Stop")
-        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any()) } throws cancellation
+        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) } throws cancellation
 
         try {
-            registry.execute(publicName, "{}")
+            registry.execute(publicName, "{}", agentContext)
             fail("Cancellation must leave McpRegistry.execute")
         } catch (actual: CancellationException) {
             assertSame(cancellation, actual)
@@ -231,7 +246,7 @@ class McpRegistryDispatchTest {
 
         runCurrent()
         assertEquals(McpConnectionStatus.CONNECTED, registry.snapshots.value[server.id]?.status)
-        coVerify(exactly = 1) { anyConstructed<McpProtocolClient>().callTool(any(), any()) }
+        coVerify(exactly = 1) { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) }
         coVerify(exactly = 1) { anyConstructed<McpProtocolClient>().listTools() }
         verify(exactly = 0) { anyConstructed<McpProtocolClient>().close() }
     }
@@ -250,14 +265,14 @@ class McpRegistryDispatchTest {
             anyConstructed<ToolImageStore>().persistBase64("aW1hZ2U=", "image/png", "mcp")
         } returns image
         val (registry) = connectedRegistry()
-        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any()) } returns McpCallPayload(
+        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) } returns McpCallPayload(
             textParts = listOf("", "Fixture explanation"),
             images = listOf(McpImagePayload("aW1hZ2U=", "image/png")),
             structuredContent = structured,
             isError = true,
         )
 
-        val result = registry.execute(publicName, "{}")
+        val result = registry.execute(publicName, "{}", agentContext)
 
         assertTrue(result.isError)
         assertEquals(result.text, listOf(image), result.images)
@@ -272,7 +287,7 @@ class McpRegistryDispatchTest {
         verify(exactly = 1) {
             anyConstructed<ToolImageStore>().persistBase64("aW1hZ2U=", "image/png", "mcp")
         }
-        coVerify(exactly = 1) { anyConstructed<McpProtocolClient>().callTool(remote.name, JsonObject(emptyMap())) }
+        coVerify(exactly = 1) { anyConstructed<McpProtocolClient>().callTool(remote.name, JsonObject(emptyMap()), any()) }
     }
 
     @Test
@@ -280,14 +295,14 @@ class McpRegistryDispatchTest {
         val (registry) = connectedRegistry()
         val structured = Json.parseToJsonElement("""{"first":1,"second":2}""")
         val repeatedText = """{ "second": 2, "first": 1 }"""
-        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any()) } returns McpCallPayload(
+        coEvery { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) } returns McpCallPayload(
             textParts = listOf(repeatedText),
             images = emptyList(),
             structuredContent = structured,
             isError = false,
         )
 
-        val result = registry.execute(publicName, "{}")
+        val result = registry.execute(publicName, "{}", agentContext)
 
         assertFalse(result.isError)
         assertNull(result.displayText)
@@ -305,11 +320,11 @@ class McpRegistryDispatchTest {
         // Do not advance the dispatcher: the old runtime and connected catalog still exist.
         assertSame(connectedSnapshot, registry.snapshots.value[server.id])
         assertEquals(publicName, connectedSnapshot?.tools?.single()?.publicName)
-        val result = registry.execute(publicName, "{}")
+        val result = registry.execute(publicName, "{}", agentContext)
 
         assertTrue(result.isError)
         assertTrue(result.text.contains("Unknown, disabled or disconnected"))
-        coVerify(exactly = 0) { anyConstructed<McpProtocolClient>().callTool(any(), any()) }
+        coVerify(exactly = 0) { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) }
         verify(exactly = 0) { anyConstructed<McpProtocolClient>().close() }
     }
 
@@ -320,6 +335,7 @@ class McpRegistryDispatchTest {
         val settings = mockk<SettingsRepository>()
         every { settings.mcpToolsEnabled } returns enabled
         every { settings.mcpServers } returns configs
+        coEvery { settings.readAgentToolPermissions() } returns AgentToolPermissions()
         val context = mockk<Context>()
         every { context.applicationContext } returns context
         every { context.filesDir } returns File(System.getProperty("java.io.tmpdir"))
@@ -355,6 +371,7 @@ class McpRegistryDispatchTest {
         val settings = mockk<SettingsRepository>()
         every { settings.mcpToolsEnabled } returns MutableStateFlow(true)
         every { settings.mcpServers } returns configs
+        coEvery { settings.readAgentToolPermissions() } returns AgentToolPermissions()
         val context = mockk<Context>()
         every { context.applicationContext } returns context
         every { context.filesDir } returns File(System.getProperty("java.io.tmpdir"))

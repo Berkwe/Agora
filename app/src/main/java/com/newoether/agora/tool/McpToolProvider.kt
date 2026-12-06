@@ -1,5 +1,7 @@
 package com.newoether.agora.tool
 
+import com.newoether.agora.data.AgentToolDecision
+import com.newoether.agora.data.McpToolScope
 import com.newoether.agora.api.ToolDefinition
 import com.newoether.agora.api.ToolFunction
 import com.newoether.agora.api.ToolParameters
@@ -63,10 +65,13 @@ class McpToolProvider(
 
     override fun definitions(ctx: GenerationContext): List<ToolDefinition> {
         if (!ctx.mcpToolsEnabled) return emptyList()
-        val servers = registry.enabledServerNames()
-        if (servers.isEmpty()) return definitions
+        val ceiling = ctx.agentToolCeiling
+        if (!ceiling.hasMcpScope()) return emptyList()
+        val available = definitions.filter { ceiling.decision(it.function.name) != AgentToolDecision.DENY }
+        val servers = registry.enabledServerNames().filter { ceiling.includesMcpServer(it.first) }
+        if (servers.isEmpty()) return available
         val note = serverNote(servers)
-        return definitions.map { definition ->
+        return available.map { definition ->
             if (definition.function.name != SEARCH) definition
             else definition.copy(function = definition.function.copy(description = definition.function.description + note))
         }
@@ -101,7 +106,7 @@ class McpToolProvider(
         ctx: GenerationContext,
     ): ToolExecutionResult {
         if (!ctx.mcpToolsEnabled) return error("MCP tools are disabled in Settings")
-        return route(name, arguments)
+        return route(name, arguments, ctx)
     }
 
     override fun executeEvents(
@@ -116,16 +121,19 @@ class McpToolProvider(
         // Parse once at execution, including when a large arguments object precedes tool_id.
         val root = parseObject(arguments)
         if (name == CALL) {
-            root?.string("tool_id")?.let(registry::descriptor)?.let { descriptor ->
+            root?.string("tool_id")?.let(registry::descriptor)?.takeIf {
+                ctx.agentToolCeiling.decision(CALL, McpToolScope(it.serverId, it.remote.name)) != AgentToolDecision.DENY
+            }?.let { descriptor ->
                 emit(ToolExecutionEvent.TargetResolved(descriptor.serverName, descriptor.remote.name))
             }
         }
-        emit(ToolExecutionEvent.Completed(route(name, arguments, root)))
+        emit(ToolExecutionEvent.Completed(route(name, arguments, ctx, root)))
     }
 
     private suspend fun route(
         name: String,
         arguments: String,
+        ctx: GenerationContext,
         root: JsonObject? = parseObject(arguments),
     ): ToolExecutionResult {
         if (root == null) return error("MCP tools require a complete JSON object")
@@ -136,7 +144,8 @@ class McpToolProvider(
                 if (root.keys.any { it !in setOf("limit", "offset") } ||
                     limit == null || limit !in 1..50 || offset == null || offset < 0
                 ) return error("Invalid list arguments: limit must be 1..50 and offset >= 0")
-                ToolExecutionResult(registry.listServers(limit, offset))
+                val ceiling = registry.authorizeDiscovery(name, arguments, ctx) ?: return error("MCP tool permission denied")
+                ToolExecutionResult(registry.listServers(limit, offset, ceiling::includesMcpServer) { ceiling.includesMcpTool(McpToolScope(it.serverId, it.remote.name)) })
             }
             SEARCH -> {
                 val query = root.string("query")
@@ -147,7 +156,8 @@ class McpToolProvider(
                     query == null || ("server_id" in root && server == null) ||
                     limit == null || limit !in 1..10 || offset == null || offset < 0
                 ) return error("Invalid search arguments: query must be a string, server_id an optional string, limit 1..10 and offset >= 0")
-                registry.searchTools(query, server, limit, offset)
+                val ceiling = registry.authorizeDiscovery(name, arguments, ctx) ?: return error("MCP tool permission denied")
+                registry.searchTools(query, server, limit, offset, ceiling::includesMcpServer) { ceiling.includesMcpTool(McpToolScope(it.serverId, it.remote.name)) }
             }
             CALL -> {
                 val id = root.string("tool_id")?.takeIf(String::isNotBlank)
@@ -155,7 +165,7 @@ class McpToolProvider(
                 if (root.keys != setOf("tool_id", "arguments") || id == null || inner == null) {
                     return error("mcp_call_tool requires an exact tool_id and an arguments JSON object")
                 }
-                registry.execute(id, inner.toString())
+                registry.execute(id, inner.toString(), ctx)
             }
             else -> error("Unknown MCP entry: $name")
         }

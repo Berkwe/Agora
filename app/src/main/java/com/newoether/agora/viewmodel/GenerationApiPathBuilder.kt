@@ -80,9 +80,9 @@ internal class GenerationApiPathBuilder(
                     // The API-only invocation is materialized as a message of the path below,
                     // so counting it here would bill it twice and shrink the history budget.
                     initialUserPrompt = null,
-                    codeExecutionEnabled = config.codeExecutionEnabled,
-                    googleSearchEnabled = config.googleSearchEnabled,
-                    openAiWebSearchEnabled = config.openAiWebSearchEnabled,
+                    codeExecutionEnabled = config.codeExecutionEnabled && request.context.allowsHostedTool("provider_code_execution"),
+                    googleSearchEnabled = config.googleSearchEnabled && request.context.allowsHostedTool("provider_google_search"),
+                    openAiWebSearchEnabled = config.openAiWebSearchEnabled && request.context.allowsHostedTool("provider_openai_web_search"),
                 )
             } else {
                 0
@@ -120,8 +120,8 @@ internal class GenerationApiPathBuilder(
                     replayReasoningInHistory = config.replayReasoningInHistory,
                     systemPrompt = config.effectiveSystemPrompt,
                     maxContextWindow = providerTokenBudget,
-                    codeExecutionEnabled = config.codeExecutionEnabled,
-                    googleSearchEnabled = config.googleSearchEnabled,
+                    codeExecutionEnabled = config.codeExecutionEnabled && request.context.allowsHostedTool("provider_code_execution"),
+                    googleSearchEnabled = config.googleSearchEnabled && request.context.allowsHostedTool("provider_google_search"),
                     thinkingEnabled = config.thinkingEnabled,
                     thinkingLevel = config.thinkingLevel,
                     thinkingBudgetEnabled = config.thinkingBudgetEnabled,
@@ -130,7 +130,7 @@ internal class GenerationApiPathBuilder(
                     responsesApiEnabled = config.responsesApiEnabled,
                     anthropicCacheEnabled = config.anthropicCacheEnabled,
                     anthropicCacheTtl = config.anthropicCacheTtl,
-                    openAiWebSearchEnabled = config.openAiWebSearchEnabled,
+                    openAiWebSearchEnabled = config.openAiWebSearchEnabled && request.context.allowsHostedTool("provider_openai_web_search"),
                     baseUrl = config.baseUrl,
                     tools = definitions,
                     userPrepend = config.userPrepend,

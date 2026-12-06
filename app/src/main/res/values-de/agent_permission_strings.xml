@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">Agentenberechtigungen</string>
+    <string name="agent_permissions_desc">Gilt beim nächsten Lauf oder Werkzeugaufruf. Vollzugriff bleibt auf Agora- und Systemrechte begrenzt. Die Shell kann Dienste außerhalb der MCP-Steuerung erreichen.</string>
+    <string name="agent_permissions_profiles">Berechtigungsprofile</string>
+    <string name="agent_permissions_parent">Hauptagent</string>
+    <string name="agent_permissions_child">Unteragenten</string>
+    <string name="agent_permissions_child_desc">Unteragenten sind durch beide Profile, den erlaubten Umfang des Hauptagenten und die aktuellen Einstellungen beschränkt. MCP ist zunächst nicht freigegeben.</string>
+    <string name="agent_permissions_read_only">Nur Lesen</string>
+    <string name="agent_permissions_confirm">Änderungen Bestätigen</string>
+    <string name="agent_permissions_full">Vollzugriff</string>
+    <string name="agent_permissions_group">%1$s: %2$s</string>
+    <string name="agent_permissions_parent_override">Ausnahme für den Hauptagenten. Funktionsschalter und feste Sperren gelten weiterhin.</string>
+    <string name="agent_permissions_child_override">Ausnahme für Unteragenten. Hebt keine Beschränkungen des Hauptagenten auf und erteilt keinen MCP-Zugriff.</string>
+    <string name="agent_permissions_server_grant">Server für Unteragenten Freigeben</string>
+    <string name="agent_permissions_server_grant_desc">Umfasst alle Werkzeuge auf diesem Server, auch später hinzugefügte. Werkzeugbeschränkungen bleiben gültig.</string>
+    <string name="agent_permissions_tool_grant_desc">Dieses Werkzeug für Unteragenten freigeben. Eine Serverfreigabe umfasst es ebenfalls.</string>
+    <string name="agent_permissions_inherit">Profil Verwenden</string>
+    <string name="agent_permissions_allow">Erlauben</string>
+    <string name="agent_permissions_ask">Nachfragen</string>
+    <string name="agent_permissions_deny">Sperren</string>
+    <string name="agent_permissions_no_grant">Keine Freigabe</string>
+    <string name="agent_permissions_effective">Aktuelle Profilentscheidung: %1$s</string>
+</resources>

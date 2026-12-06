@@ -54,6 +54,8 @@ data class GenerationContext(
     val foregroundServiceManagedExternally: Boolean = false,
     val shellEnabled: Boolean = false,
     val mcpToolsEnabled: Boolean = false,
+    val subagentCaller: Boolean = false,
+    val agentToolCeiling: com.newoether.agora.data.AgentToolCeiling = com.newoether.agora.data.AgentToolCeiling(),
     val shellDevices: List<com.newoether.agora.data.ShellDeviceConfig> = emptyList(),
     val sandboxEnabled: Boolean = false,
     val sandboxSharedStorageEnabled: Boolean = false,

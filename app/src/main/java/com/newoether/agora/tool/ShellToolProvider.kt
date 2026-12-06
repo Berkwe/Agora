@@ -94,7 +94,7 @@ class ShellToolProvider(
         description: String = "",
     ): Boolean {
         val target = device?.name?.ifBlank { "${device.type} server" } ?: "Local Sandbox"
-        return confirm?.invoke(target, summary, ctx.conversationId, detail, description) ?: true
+        return confirm?.invoke(target, summary, ctx.conversationId, detail, description) ?: false
     }
 
     // ── Helpers ────────────────────────────────────────────

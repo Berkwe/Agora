@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">Разрешения агентов</string>
+    <string name="agent_permissions_desc">Применяется при следующем запуске или вызове. Полный доступ не отменяет разрешения Agora и системы. Терминал может подключаться к службам вне контроля MCP в Agora.</string>
+    <string name="agent_permissions_profiles">Профили разрешений</string>
+    <string name="agent_permissions_parent">Основной агент</string>
+    <string name="agent_permissions_child">Подагенты</string>
+    <string name="agent_permissions_child_desc">Действуют оба профиля, уже разрешённая область родительского агента и текущие настройки. По умолчанию доступ к MCP не предоставляется.</string>
+    <string name="agent_permissions_read_only">Только чтение</string>
+    <string name="agent_permissions_confirm">Подтверждать изменения</string>
+    <string name="agent_permissions_full">Полный доступ</string>
+    <string name="agent_permissions_group">%1$s: %2$s</string>
+    <string name="agent_permissions_parent_override">Исключение основного агента. Настройки функций и обязательные запреты сохраняются.</string>
+    <string name="agent_permissions_child_override">Исключение подагентов. Не ослабляет решение основного агента и само по себе не даёт доступ к MCP.</string>
+    <string name="agent_permissions_server_grant">Разрешить сервер подагентам</string>
+    <string name="agent_permissions_server_grant_desc">Включает все инструменты сервера, даже добавленные позже. Ограничения отдельных инструментов сохраняются.</string>
+    <string name="agent_permissions_tool_grant_desc">Разрешить этот инструмент подагентам. Общий доступ к серверу тоже его включает.</string>
+    <string name="agent_permissions_inherit">Использовать профиль</string>
+    <string name="agent_permissions_allow">Разрешить</string>
+    <string name="agent_permissions_ask">Сначала спросить</string>
+    <string name="agent_permissions_deny">Заблокировать</string>
+    <string name="agent_permissions_no_grant">Не разрешено</string>
+    <string name="agent_permissions_effective">Решение текущего профиля: %1$s</string>
+</resources>

@@ -73,7 +73,7 @@ class ShellLocalServerTest {
         provider = ShellToolProvider(
             factory,
             ToolImageStore(RuntimeEnvironment.getApplication(), mediaDirectory),
-        )
+        ).also { it.confirm = { _, _, _, _, _ -> true } }
     }
 
     @After

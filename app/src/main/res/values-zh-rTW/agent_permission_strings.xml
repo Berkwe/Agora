@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">代理權限</string>
+    <string name="agent_permissions_desc">在下一次執行或工具呼叫時生效。完整存取仍受 Agora 與系統權限限制。終端可連線到 Agora MCP 控制範圍外的服務。</string>
+    <string name="agent_permissions_profiles">權限設定檔</string>
+    <string name="agent_permissions_parent">主代理</string>
+    <string name="agent_permissions_child">子代理</string>
+    <string name="agent_permissions_child_desc">子代理同時受兩個設定檔、父代理已獲准的範圍及目前設定限制。預設無 MCP 授權。</string>
+    <string name="agent_permissions_read_only">唯讀</string>
+    <string name="agent_permissions_confirm">變更前確認</string>
+    <string name="agent_permissions_full">完整存取</string>
+    <string name="agent_permissions_group">%1$s：%2$s</string>
+    <string name="agent_permissions_parent_override">主代理例外。功能開關和強制限制仍然有效。</string>
+    <string name="agent_permissions_child_override">子代理例外。無法放寬主代理的決定，也無法單獨授予 MCP 存取權。</string>
+    <string name="agent_permissions_server_grant">授予子代理伺服器存取權</string>
+    <string name="agent_permissions_server_grant_desc">包含此伺服器上的所有工具及日後新增的工具。工具限制仍然有效。</string>
+    <string name="agent_permissions_tool_grant_desc">僅授予子代理這個工具。伺服器授權也會包含此工具。</string>
+    <string name="agent_permissions_inherit">使用設定檔</string>
+    <string name="agent_permissions_allow">允許</string>
+    <string name="agent_permissions_ask">先詢問</string>
+    <string name="agent_permissions_deny">封鎖</string>
+    <string name="agent_permissions_no_grant">未授權</string>
+    <string name="agent_permissions_effective">目前設定檔決定：%1$s</string>
+</resources>

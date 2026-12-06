@@ -663,6 +663,7 @@ internal class RequestBuilderFixture(
     val builder: GenerationRequestBuilder
 
     init {
+        every { settings.agentToolPermissions } returns MutableStateFlow(com.newoether.agora.data.AgentToolPermissions())
         val prompt = SystemPromptEntry(
             id = PROMPT_ID,
             title = "Prompt",

@@ -162,6 +162,23 @@ class GenerationToolExecutorTest {
         assertTrue(events.single() is ToolExecutionEvent.Completed)
     }
 
+    @Test fun `live deny blocks a tool already advertised in the accepted provider pass`() = runTest {
+        val provider = FakeToolProvider()
+        val executor = GenerationToolExecutor.forTest(listOf(provider), readAgentCeiling = {
+            com.newoether.agora.data.AgentToolCeiling(denyAll = true)
+        })
+        val result = executor.execute(AuthorizedToolCall(
+            batchIdentity = BATCH_IDENTITY,
+            callId = "denied",
+            name = "known_tool",
+            arguments = "{}",
+            context = GenerationContext(),
+            authorizedToolNames = setOf("known_tool"),
+        )) { error("A denied call cannot emit a provider event") }
+        assertTrue(result.result.isError)
+        assertEquals(0, provider.executionCount)
+    }
+
     @Test
     fun `incomplete arguments fail before provider execution and retain identity`() = runTest {
         val provider = FakeToolProvider()

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">أذونات الوكلاء</string>
+    <string name="agent_permissions_desc">تُطبّق في التشغيل أو طلب الأداة التالي. يظل الوصول الكامل مقيدًا بأذونات أغورا والنظام. يمكن للطرفية الوصول إلى خدمات خارج تحكم أغورا في MCP.</string>
+    <string name="agent_permissions_profiles">ملفات الأذونات</string>
+    <string name="agent_permissions_parent">الوكيل الرئيسي</string>
+    <string name="agent_permissions_child">الوكلاء الفرعيون</string>
+    <string name="agent_permissions_child_desc">ينطبق الملفان ونطاق الوكيل الرئيسي المصرح به والإعدادات الحالية. لا توجد أذونات MCP افتراضيًا.</string>
+    <string name="agent_permissions_read_only">للقراءة فقط</string>
+    <string name="agent_permissions_confirm">تأكيد التغييرات</string>
+    <string name="agent_permissions_full">وصول كامل</string>
+    <string name="agent_permissions_group">%1$s: %2$s</string>
+    <string name="agent_permissions_parent_override">استثناء للوكيل الرئيسي. تظل إعدادات الميزات وأنواع الحظر الإلزامية سارية.</string>
+    <string name="agent_permissions_child_override">استثناء للوكلاء الفرعيين. لا يمكنه تجاوز قرار الوكيل الرئيسي أو منح وصول MCP وحده.</string>
+    <string name="agent_permissions_server_grant">منح الوكلاء الفرعيين صلاحية الخادم</string>
+    <string name="agent_permissions_server_grant_desc">يشمل كل أدوات الخادم، بما فيها المضافة لاحقًا. تبقى قيود الأدوات سارية.</string>
+    <string name="agent_permissions_tool_grant_desc">منح الوكلاء الفرعيين هذه الأداة وحدها. يشملها إذن الخادم أيضًا.</string>
+    <string name="agent_permissions_inherit">استخدام الملف</string>
+    <string name="agent_permissions_allow">سماح</string>
+    <string name="agent_permissions_ask">السؤال أولًا</string>
+    <string name="agent_permissions_deny">حظر</string>
+    <string name="agent_permissions_no_grant">غير ممنوح</string>
+    <string name="agent_permissions_effective">قرار الملف الحالي: %1$s</string>
+</resources>

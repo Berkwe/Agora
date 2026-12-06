@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">Autorisations des agents</string>
+    <string name="agent_permissions_desc">S’applique à la prochaine exécution ou au prochain appel. L’accès complet respecte les droits Agora et système. Le terminal peut joindre des services hors du contrôle MCP d’Agora.</string>
+    <string name="agent_permissions_profiles">Profils d’autorisation</string>
+    <string name="agent_permissions_parent">Agent principal</string>
+    <string name="agent_permissions_child">Sous-agents</string>
+    <string name="agent_permissions_child_desc">Les deux profils, le périmètre autorisé du parent et les paramètres actuels s’appliquent. Aucun accès MCP par défaut.</string>
+    <string name="agent_permissions_read_only">Lecture seule</string>
+    <string name="agent_permissions_confirm">Confirmer les modifications</string>
+    <string name="agent_permissions_full">Accès complet</string>
+    <string name="agent_permissions_group">%1$s : %2$s</string>
+    <string name="agent_permissions_parent_override">Exception de l’agent principal. Les réglages et les blocages obligatoires restent applicables.</string>
+    <string name="agent_permissions_child_override">Exception des sous-agents. Ne peut ni assouplir la décision du parent ni accorder seule un accès MCP.</string>
+    <string name="agent_permissions_server_grant">Autoriser le serveur pour les sous-agents</string>
+    <string name="agent_permissions_server_grant_desc">Inclut tous les outils de ce serveur, même les ajouts ultérieurs. Les restrictions par outil restent applicables.</string>
+    <string name="agent_permissions_tool_grant_desc">Accorde cet outil aux sous-agents. L’accès au serveur entier l’inclut aussi.</string>
+    <string name="agent_permissions_inherit">Utiliser le profil</string>
+    <string name="agent_permissions_allow">Autoriser</string>
+    <string name="agent_permissions_ask">Demander d’abord</string>
+    <string name="agent_permissions_deny">Bloquer</string>
+    <string name="agent_permissions_no_grant">Non accordé</string>
+    <string name="agent_permissions_effective">Décision du profil actuel : %1$s</string>
+</resources>

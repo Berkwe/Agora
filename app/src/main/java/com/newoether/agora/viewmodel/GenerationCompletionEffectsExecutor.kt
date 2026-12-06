@@ -81,3 +81,11 @@ internal class GenerationCompletionEffectsExecutor(
         }
     }
 }
+
+internal suspend fun acquireGenerationForegroundLease(
+    managedExternally: Boolean,
+    acquire: suspend () -> Boolean,
+): Boolean {
+    if (managedExternally) return false
+    return acquire()
+}

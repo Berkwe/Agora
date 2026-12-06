@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">エージェントの権限</string>
+    <string name="agent_permissions_desc">次の実行またはツール呼び出しに適用されます。フルアクセスでも Agora と OS の権限は維持されます。シェルから Agora の MCP 管理外のサービスに接続できます。</string>
+    <string name="agent_permissions_profiles">権限プロファイル</string>
+    <string name="agent_permissions_parent">メインエージェント</string>
+    <string name="agent_permissions_child">サブエージェント</string>
+    <string name="agent_permissions_child_desc">両方のプロファイル、親が許可された範囲、現在の設定が適用されます。初期状態では MCP は許可されません。</string>
+    <string name="agent_permissions_read_only">読み取り専用</string>
+    <string name="agent_permissions_confirm">変更前に確認</string>
+    <string name="agent_permissions_full">フルアクセス</string>
+    <string name="agent_permissions_group">%1$s：%2$s</string>
+    <string name="agent_permissions_parent_override">メインエージェントの例外。機能設定と強制的な制限は引き続き適用されます。</string>
+    <string name="agent_permissions_child_override">サブエージェントの例外。親の判断を緩和したり、単独で MCP を許可したりすることはできません。</string>
+    <string name="agent_permissions_server_grant">サブエージェントにサーバーを許可</string>
+    <string name="agent_permissions_server_grant_desc">このサーバー上のツールと後で追加されるツールを含みます。個別の制限は維持されます。</string>
+    <string name="agent_permissions_tool_grant_desc">このツールを個別に許可します。サーバーの許可にも含まれます。</string>
+    <string name="agent_permissions_inherit">プロファイルを使用</string>
+    <string name="agent_permissions_allow">許可</string>
+    <string name="agent_permissions_ask">先に確認</string>
+    <string name="agent_permissions_deny">ブロック</string>
+    <string name="agent_permissions_no_grant">許可なし</string>
+    <string name="agent_permissions_effective">現在のプロファイルの判断：%1$s</string>
+</resources>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">에이전트 권한</string>
+    <string name="agent_permissions_desc">다음 실행 또는 도구 호출에 적용됩니다. 전체 접근도 Agora 및 운영체제의 권한을 따릅니다. 셸은 Agora MCP 제어 범위 밖의 서비스에 접근할 수 있습니다.</string>
+    <string name="agent_permissions_profiles">권한 프로필</string>
+    <string name="agent_permissions_parent">기본 에이전트</string>
+    <string name="agent_permissions_child">하위 에이전트</string>
+    <string name="agent_permissions_child_desc">두 프로필, 상위 에이전트의 허용 범위 및 현재 설정이 모두 적용됩니다. 기본 MCP 권한은 없습니다.</string>
+    <string name="agent_permissions_read_only">읽기 전용</string>
+    <string name="agent_permissions_confirm">변경 시 확인</string>
+    <string name="agent_permissions_full">전체 접근</string>
+    <string name="agent_permissions_group">%1$s: %2$s</string>
+    <string name="agent_permissions_parent_override">기본 에이전트 예외입니다. 기능 설정과 필수 차단은 계속 적용됩니다.</string>
+    <string name="agent_permissions_child_override">하위 에이전트 예외입니다. 상위 에이전트의 결정을 완화하거나 단독으로 MCP 접근을 부여할 수 없습니다.</string>
+    <string name="agent_permissions_server_grant">하위 에이전트에 서버 접근 허용</string>
+    <string name="agent_permissions_server_grant_desc">이 서버의 모든 도구와 나중에 추가되는 도구를 포함합니다. 개별 도구 제한은 유지됩니다.</string>
+    <string name="agent_permissions_tool_grant_desc">이 도구를 하위 에이전트에 허용합니다. 서버 전체 허용에도 포함됩니다.</string>
+    <string name="agent_permissions_inherit">프로필 사용</string>
+    <string name="agent_permissions_allow">허용</string>
+    <string name="agent_permissions_ask">먼저 확인</string>
+    <string name="agent_permissions_deny">차단</string>
+    <string name="agent_permissions_no_grant">허용되지 않음</string>
+    <string name="agent_permissions_effective">현재 프로필 결정: %1$s</string>
+</resources>

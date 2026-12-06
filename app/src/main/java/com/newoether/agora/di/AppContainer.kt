@@ -289,7 +289,7 @@ class AppContainer(
     }
 
     val mcpRegistry: McpRegistry by lazy {
-        McpRegistry(appContext, settingsRepository, appScope)
+        McpRegistry(appContext, settingsRepository, appScope, confirmAgentTool = shellConfirmationController::confirmToolOnce)
     }
 
     val mcpToolProvider: McpToolProvider by lazy {
@@ -479,6 +479,7 @@ class AppContainer(
             onConfirmShellCommand = { server, summary, conversationId, detail, description ->
                 shellConfirmationController.confirm(server, summary, conversationId, detail, description)
             },
+            confirmAgentTool = shellConfirmationController::confirmToolOnce,
             registry = conversationStateRegistry,
             providerRegistry = providerRegistry,
             localProvider = localProvider,

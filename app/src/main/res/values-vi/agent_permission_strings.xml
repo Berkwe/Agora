@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_permissions_title">Quyền tác tử</string>
+    <string name="agent_permissions_desc">Áp dụng ở lượt chạy hoặc lần gọi công cụ tiếp theo. Toàn quyền vẫn tuân theo quyền của Agora và hệ điều hành. Terminal có thể truy cập dịch vụ nằm ngoài cơ chế kiểm soát MCP của Agora.</string>
+    <string name="agent_permissions_profiles">Hồ sơ quyền</string>
+    <string name="agent_permissions_parent">Tác tử chính</string>
+    <string name="agent_permissions_child">Tác tử phụ</string>
+    <string name="agent_permissions_child_desc">Cả hai hồ sơ, phạm vi được cấp cho tác tử chính và cài đặt hiện tại đều áp dụng. Mặc định không cấp quyền MCP.</string>
+    <string name="agent_permissions_read_only">Chỉ đọc</string>
+    <string name="agent_permissions_confirm">Xác nhận thay đổi</string>
+    <string name="agent_permissions_full">Toàn quyền</string>
+    <string name="agent_permissions_group">%1$s: %2$s</string>
+    <string name="agent_permissions_parent_override">Ngoại lệ cho tác tử chính. Các công tắc tính năng và lệnh chặn bắt buộc vẫn áp dụng.</string>
+    <string name="agent_permissions_child_override">Ngoại lệ cho tác tử phụ. Không thể nới lỏng quyết định của tác tử chính hoặc tự cấp quyền MCP.</string>
+    <string name="agent_permissions_server_grant">Cấp quyền máy chủ cho tác tử phụ</string>
+    <string name="agent_permissions_server_grant_desc">Gồm mọi công cụ trên máy chủ này, kể cả công cụ thêm sau. Các giới hạn riêng vẫn áp dụng.</string>
+    <string name="agent_permissions_tool_grant_desc">Cấp riêng công cụ này cho tác tử phụ. Quyền toàn máy chủ cũng bao gồm công cụ này.</string>
+    <string name="agent_permissions_inherit">Dùng hồ sơ</string>
+    <string name="agent_permissions_allow">Cho phép</string>
+    <string name="agent_permissions_ask">Hỏi trước</string>
+    <string name="agent_permissions_deny">Chặn</string>
+    <string name="agent_permissions_no_grant">Chưa cấp</string>
+    <string name="agent_permissions_effective">Quyết định của hồ sơ hiện tại: %1$s</string>
+</resources>

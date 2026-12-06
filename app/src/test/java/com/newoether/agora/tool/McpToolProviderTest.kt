@@ -1,6 +1,7 @@
 package com.newoether.agora.tool
 
 import com.newoether.agora.api.providerToolValidationError
+import com.newoether.agora.data.AgentToolCeiling
 import com.newoether.agora.mcp.McpRegistry
 import com.newoether.agora.mcp.McpRemoteTool
 import com.newoether.agora.mcp.McpToolDescriptor
@@ -25,7 +26,7 @@ import org.junit.Test
 
 class McpToolProviderTest {
     private val registry = mockk<McpRegistry>()
-    private val context = mockk<GenerationContext>()
+    private val context = GenerationContext(mcpToolsEnabled = true)
     private val provider = McpToolProvider(registry)
     private val descriptor = McpToolDescriptor(
         "mcp_browser_fill_123456", "browser", "Browser",
@@ -33,7 +34,6 @@ class McpToolProviderTest {
     )
 
     init {
-        every { context.mcpToolsEnabled } returns true
         every { registry.enabledServerNames() } returns emptyList()
     }
 
@@ -82,20 +82,22 @@ class McpToolProviderTest {
     }
 
     @Test fun `listing uses bounded defaults and pagination without changing definitions`() = runTest {
+        coEvery { registry.authorizeDiscovery(any(), any(), context) } returns AgentToolCeiling()
         val expected = """{"servers":[],"returned":0,"total":0,"next_offset":null}"""
-        every { registry.listServers(20, 0) } returns expected
-        every { registry.listServers(2, 4) } returns expected
+        every { registry.listServers(20, 0, any(), any()) } returns expected
+        every { registry.listServers(2, 4, any(), any()) } returns expected
         val before = provider.definitions(context)
         assertEquals(expected, provider.executeOneShotResult("mcp_list_servers", "{}", context).text)
         assertEquals(expected, provider.executeOneShotResult("mcp_list_servers", """{"limit":2,"offset":4}""", context).text)
         assertEquals(before, provider.definitions(context))
-        verify(exactly = 1) { registry.listServers(20, 0) }
-        verify(exactly = 1) { registry.listServers(2, 4) }
-        coVerify(exactly = 0) { registry.execute(any(), any()) }
+        verify(exactly = 1) { registry.listServers(20, 0, any(), any()) }
+        verify(exactly = 1) { registry.listServers(2, 4, any(), any()) }
+        coVerify(exactly = 0) { registry.execute(any(), any(), context) }
     }
 
     @Test fun `search returns full schema and never mutates exposed definitions`() = runTest {
-        every { registry.searchTools("", null, 5, 0) } returns
+        coEvery { registry.authorizeDiscovery(any(), any(), context) } returns AgentToolCeiling()
+        every { registry.searchTools("", null, 5, 0, any(), any()) } returns
             ToolExecutionResult(searchMcpTools(listOf(descriptor), ""))
         val before = provider.definitions(context)
         val result = provider.executeOneShotResult("mcp_search_tools", """{"query":""}""", context)
@@ -103,29 +105,30 @@ class McpToolProviderTest {
         assertTrue(result.text.contains(descriptor.publicName))
         assertTrue(result.text.contains("input_schema"))
         assertEquals(before, provider.definitions(context))
-        coVerify(exactly = 0) { registry.execute(any(), any()) }
+        coVerify(exactly = 0) { registry.execute(any(), any(), context) }
     }
 
     @Test fun `exact search scope and registry errors pass through unchanged`() = runTest {
         val expected = ToolExecutionResult("""{"error":"server_unavailable","status":"error"}""", isError = true)
-        every { registry.searchTools("fill", "browser", 2, 3) } returns expected
+        coEvery { registry.authorizeDiscovery(any(), any(), context) } returns AgentToolCeiling()
+        every { registry.searchTools("fill", "browser", 2, 3, any(), any()) } returns expected
         assertEquals(expected, provider.executeOneShotResult(
             "mcp_search_tools", """{"query":"fill","server_id":"browser","limit":2,"offset":3}""", context,
         ))
-        verify(exactly = 1) { registry.searchTools("fill", "browser", 2, 3) }
-        verify(exactly = 0) { registry.searchTools(any(), null, any(), any()) }
+        verify(exactly = 1) { registry.searchTools("fill", "browser", 2, 3, any(), any()) }
+        verify(exactly = 0) { registry.searchTools(any(), null, any(), any(), any(), any()) }
     }
 
     @Test fun `router preserves nested argument values rich output and errors`() = runTest {
         val arguments = """{"fields":[{"kind":"checkbox","value":true}],"data":{"text/plain":"hello"}}"""
         val image = ToolImageAttachment("image.png", "image/png", 10)
         val expected = ToolExecutionResult("body", listOf(image), "{\"a\":1}", "shown", isError = true)
-        coEvery { registry.execute(descriptor.publicName, arguments) } returns expected
+        coEvery { registry.execute(descriptor.publicName, arguments, context) } returns expected
         val actual = provider.executeOneShotResult(
             "mcp_call_tool", """{"tool_id":"${descriptor.publicName}","arguments":$arguments}""", context,
         )
         assertEquals(expected, actual)
-        coVerify(exactly = 1) { registry.execute(descriptor.publicName, arguments) }
+        coVerify(exactly = 1) { registry.execute(descriptor.publicName, arguments, context) }
     }
 
     @Test fun `invalid outer shapes never reach registry`() = runTest {
@@ -145,9 +148,9 @@ class McpToolProviderTest {
     }
 
     @Test fun `unknown target error passes through and cancellation is never converted to success`() = runTest {
-        coEvery { registry.execute("unknown", "{}") } returns ToolExecutionResult("unavailable", isError = true)
+        coEvery { registry.execute("unknown", "{}", context) } returns ToolExecutionResult("unavailable", isError = true)
         assertTrue(provider.executeOneShotResult("mcp_call_tool", """{"tool_id":"unknown","arguments":{}}""", context).isError)
-        coEvery { registry.execute("cancel", "{}") } throws CancellationException("Stop")
+        coEvery { registry.execute("cancel", "{}", context) } throws CancellationException("Stop")
         try {
             provider.executeOneShotResult("mcp_call_tool", """{"tool_id":"cancel","arguments":{}}""", context)
             fail("Cancellation must propagate")
@@ -158,12 +161,12 @@ class McpToolProviderTest {
 
     @Test fun `complete reverse ordered large arguments resolve real metadata at execution`() = runTest {
         every { registry.descriptor(descriptor.publicName) } returns descriptor
-        coEvery { registry.execute(descriptor.publicName, any()) } returns ToolExecutionResult("done")
+        coEvery { registry.execute(descriptor.publicName, any(), context) } returns ToolExecutionResult("done")
         val args = """{"arguments":{"content":"${"x".repeat(12_000)}"},"tool_id":"${descriptor.publicName}"}"""
         val events = provider.executeEvents("mcp_call_tool", args, context).toList()
         assertEquals(ToolExecutionEvent.TargetResolved("Browser", "fill_form"), events.first())
         assertEquals("done", (events.last() as ToolExecutionEvent.Completed).result.text)
         val parsed = Json.parseToJsonElement(args).jsonObject
-        coVerify { registry.execute(descriptor.publicName, parsed["arguments"].toString()) }
+        coVerify { registry.execute(descriptor.publicName, parsed["arguments"].toString(), context) }
     }
 }

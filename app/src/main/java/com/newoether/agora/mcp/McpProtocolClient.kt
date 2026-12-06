@@ -65,7 +65,6 @@ internal class McpProtocolClient(
 
     private var initialized = false
     private var initializedGeneration: Long? = null
-
     private var capabilities: JsonObject? = null
 
     val resources = McpResourceProtocol(
@@ -156,7 +155,11 @@ internal class McpProtocolClient(
         }
     }
 
-    suspend fun callTool(name: String, arguments: JsonObject): McpCallPayload = mutex.withLock {
+    internal suspend fun callTool(
+        name: String,
+        arguments: JsonObject,
+        mayDispatch: suspend () -> Boolean,
+    ): McpCallPayload = mutex.withLock {
         retryAfterSessionExpiry {
             ensureInitializedLocked()
         }
@@ -167,6 +170,7 @@ internal class McpProtocolClient(
                     put("name", name)
                     put("arguments", arguments)
                 },
+                mayDispatch = mayDispatch,
             )
             parseCallPayload(result)
         } catch (error: McpSessionExpiredException) {
@@ -280,7 +284,11 @@ internal class McpProtocolClient(
         throw checkNotNull(expiry)
     }
 
-    private suspend fun requestLocked(method: String, params: JsonObject): JsonObject {
+    private suspend fun requestLocked(
+        method: String,
+        params: JsonObject,
+        mayDispatch: (suspend () -> Boolean)? = null,
+    ): JsonObject {
         val id = ids.incrementAndGet()
         val envelope = buildJsonObject {
             put("jsonrpc", "2.0")
@@ -306,6 +314,9 @@ internal class McpProtocolClient(
             },
             retryAfter = { retryAfter },
         ) {
+            if (method == "tools/call") {
+                check(mayDispatch?.invoke() == true) { "MCP tool permission denied or target changed" }
+            }
             progress.statusCode = null
             transport.send(
                 envelope = envelope,

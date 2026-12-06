@@ -25,6 +25,11 @@ private fun GenerationContext.narrowPermissions(restrictions: List<GenerationCon
         permission(this) && restrictions.all(permission)
 
     return copy(
+        subagentCaller = subagentCaller || restrictions.any { it.subagentCaller },
+        agentToolCeiling = restrictions.fold(agentToolCeiling) { ceiling, context ->
+            ceiling.intersect(context.agentToolCeiling)
+        },
+        disabledToolGroups = disabledToolGroups + restrictions.flatMap { it.disabledToolGroups },
         phoneEnabled = allowed { it.phoneEnabled } && restrictions.all { it.phoneMode == phoneMode },
         phoneReady = allowed { it.phoneReady },
         phoneAllowAutomation = allowed { it.phoneAllowAutomation },

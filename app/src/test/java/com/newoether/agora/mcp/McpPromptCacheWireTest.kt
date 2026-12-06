@@ -1,5 +1,7 @@
 package com.newoether.agora.mcp
 
+import com.newoether.agora.data.AgentToolCeiling
+import io.mockk.coEvery
 import com.newoether.agora.api.LlmProvider
 import com.newoether.agora.api.ProviderConfig
 import com.newoether.agora.api.StreamEvent
@@ -53,7 +55,7 @@ import java.util.concurrent.TimeUnit
 /** Captures production requests; the registry is the only mocked discovery boundary. */
 class McpPromptCacheWireTest {
     private val registry = mockk<McpRegistry>()
-    private val context = mockk<GenerationContext>(relaxed = true)
+    private val context = GenerationContext(mcpToolsEnabled = true)
     private val mcp = McpToolProvider(registry)
     private var catalog = emptyList<McpToolDescriptor>()
     private var directory = EMPTY_DIRECTORY
@@ -69,10 +71,10 @@ class McpPromptCacheWireTest {
         every { CloudDebugLog.e(any(), any()) } just Runs
         every { CloudDebugLog.w(any(), any()) } just Runs
         // Configured names stay fixed while runtime catalog/directory state changes below.
-        every { context.mcpToolsEnabled } returns true
         every { registry.enabledServerNames() } returns listOf("config" to "Config Server")
-        every { registry.listServers(any(), any()) } answers { directory }
-        every { registry.searchTools(any(), any(), any(), any()) } answers {
+        coEvery { registry.authorizeDiscovery(any(), any(), any()) } returns AgentToolCeiling()
+        every { registry.listServers(any(), any(), any(), any()) } answers { directory }
+        every { registry.searchTools(any(), any(), any(), any(), any(), any()) } answers {
             ToolExecutionResult(searchMcpTools(catalog, firstArg(), secondArg(), thirdArg(), arg(3)))
         }
         every { registry.descriptor(any()) } answers {

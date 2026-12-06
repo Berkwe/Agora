@@ -54,6 +54,29 @@ class ShellConfirmationControllerTest {
         second.join()
     }
 
+    @Test fun `mandatory tool approval ignores trust and shell setting and is single use`() = runTest {
+        val enabled = MutableStateFlow(true)
+        val controller = ShellConfirmationController(enabled, persistEnabled = {})
+        val trusted = launch { assertTrue(controller.confirm("device", "ordinary")) }
+        runCurrent()
+        controller.resolve(requireNotNull(controller.pendingShellCommand.value).id, true, alwaysAllowServer = true)
+        trusted.join()
+        enabled.value = false
+        val once = launch { assertTrue(controller.confirmToolOnce("device", "first", "conversation")) }
+        runCurrent()
+        val exact = requireNotNull(controller.pendingShellCommand.value)
+        assertTrue(exact.oneShot)
+        controller.resolve(exact.id, true, alwaysAllowServer = true)
+        once.join()
+        val later = launch { assertEquals(false, controller.confirmToolOnce("device", "second", "conversation")) }
+        runCurrent()
+        val pending = requireNotNull(controller.pendingShellCommand.value)
+        controller.resolve(exact.id, true)
+        assertEquals(pending.id, controller.pendingShellCommand.value?.id)
+        controller.resolve(pending.id, false)
+        later.join()
+    }
+
     @Test
     fun `notification identities differ between controller lifetimes`() {
         assertTrue(controller().notificationSessionId != controller().notificationSessionId)

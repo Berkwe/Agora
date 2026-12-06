@@ -105,7 +105,7 @@ class McpNetworkRetryTest {
                 throw java.io.IOException("unexpected end of stream on http://quantum:8931/...")
             }
         }
-        client.callTool("navigate", buildJsonObject {})
+        client.callTool("navigate", buildJsonObject {}) { true }
         assertEquals(3, attempts["tools/call"])
 
         attempts.clear()
@@ -115,7 +115,7 @@ class McpNetworkRetryTest {
                 throw EOFException("unexpected end of stream")
             }
         }
-        try { client.callTool("navigate", buildJsonObject {}); fail("Expected failure") }
+        try { client.callTool("navigate", buildJsonObject {}) { true }; fail("Expected failure") }
         catch (_: java.io.IOException) { }
         assertEquals(1, attempts["tools/call"])
 
@@ -123,7 +123,7 @@ class McpNetworkRetryTest {
         respond = { method, _, _ ->
             if (method == "tools/call") throw java.net.SocketTimeoutException("read timed out")
         }
-        try { client.callTool("navigate", buildJsonObject {}); fail("Expected timeout") }
+        try { client.callTool("navigate", buildJsonObject {}) { true }; fail("Expected timeout") }
         catch (_: java.io.IOException) { }
         assertEquals(1, attempts["tools/call"])
     }
@@ -131,7 +131,7 @@ class McpNetworkRetryTest {
     @Test
     fun toolCallCanRecoverWhenNoResponseWasObserved() = runTest {
         respond = { method, count, _ -> if (method == "tools/call" && count < 4) throw ConnectException() }
-        client.callTool("edit", buildJsonObject {})
+        client.callTool("edit", buildJsonObject {}) { true }
         assertEquals(4, attempts["tools/call"])
     }
 
@@ -144,11 +144,11 @@ class McpNetworkRetryTest {
             }
         }
         client.listTools()
-        try { client.callTool("first", buildJsonObject {}); fail("Expected failure") }
+        try { client.callTool("first", buildJsonObject {}) { true }; fail("Expected failure") }
         catch (_: EOFException) { }
         assertEquals(1, attempts["tools/call"])
 
-        client.callTool("next", buildJsonObject {})
+        client.callTool("next", buildJsonObject {}) { true }
         assertEquals(2, attempts["tools/call"])
         assertEquals(1, attempts["initialize"])
         assertEquals(1, attempts["tools/list"])
@@ -167,12 +167,12 @@ class McpNetworkRetryTest {
             }
         }
         client.listTools()
-        try { client.callTool("first", buildJsonObject {}); fail("Expected expiry") }
+        try { client.callTool("first", buildJsonObject {}) { true }; fail("Expected expiry") }
         catch (_: McpSessionExpiredException) { }
         assertEquals(1, attempts["tools/call"])
         assertEquals(1, attempts["initialize"])
 
-        client.callTool("next", buildJsonObject {})
+        client.callTool("next", buildJsonObject {}) { true }
         assertEquals(2, attempts["tools/call"])
         assertEquals(2, attempts["initialize"])
         assertEquals(2, attempts["notifications/initialized"])

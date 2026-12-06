@@ -246,6 +246,7 @@ export function InteractionBar({ state, enter = true }) {
                 <${ToolPath} path=${current.detail.path} />
                 <${ToolOutput} text=${current.detail.content} />
               </div>`
+              : current.oneShot ? html`<div>${current.summary}</div>`
               : html`<div class="code-block"><div class="code-header"><span class="code-language">CODE</span>
               <button type="button" class="code-copy" aria-label=${t.copy} title=${t.copy}
                 onClick=${event => {
@@ -254,8 +255,8 @@ export function InteractionBar({ state, enter = true }) {
                 }}>${icon(ICON_CONTENT_COPY)}</button></div>
               <pre class=${state.display?.autoWrapCodeBlocks ? "wrapped" : ""}><code>${current.summary}</code></pre></div>`}
             </div>
-            <label class="interaction-trust"><input type="checkbox" checked=${memory.trust.get(keyOf(current)) || false} disabled=${busy}
-              onChange=${event => { memory.trust.set(keyOf(current), event.target.checked); change(); }} />${t.shellTrust}</label>
+            ${!current.oneShot && html`<label class="interaction-trust"><input type="checkbox" checked=${memory.trust.get(keyOf(current)) || false} disabled=${busy}
+              onChange=${event => { memory.trust.set(keyOf(current), event.target.checked); change(); }} />${t.shellTrust}</label>`}
           ` : html`
             <div class="interaction-question">${current.question}</div>
             <div class="interaction-options" role="group" aria-label=${current.question}>
@@ -295,7 +296,7 @@ export function InteractionBar({ state, enter = true }) {
           ${index < pages.length - 1 && html`<button type="button" class=${current.kind === "question" ? "filled-button" : "text-button"} disabled=${busy} onClick=${() => move(1)}>${t.questionNext}</button>`}
           ${current.kind === "shell" ? html`
             <button type="button" class="text-button deny" disabled=${busy} onClick=${() => sync.interactionCommand("shell_decision", { requestId: current.id, enabled: false }, target)}>${t.deny}</button>
-            <button type="button" class="filled-button" disabled=${busy} onClick=${() => sync.interactionCommand("shell_decision", { requestId: current.id, enabled: true, alwaysAllow: memory.trust.get(keyOf(current)) || false }, target)}>${t.allow}</button>
+            <button type="button" class="filled-button" disabled=${busy} onClick=${() => sync.interactionCommand("shell_decision", { requestId: current.id, enabled: true, alwaysAllow: !current.oneShot && (memory.trust.get(keyOf(current)) || false) }, target)}>${t.allow}</button>
           ` : html`
             ${index === pages.length - 1 && html`<button type="button" class="filled-button" disabled=${busy || !items.some(item => item.kind === "question" && (draft(item).choices.length || draft(item).own && draft(item).text.trim()))} onClick=${submit}>${t.send}</button>`}
           `}

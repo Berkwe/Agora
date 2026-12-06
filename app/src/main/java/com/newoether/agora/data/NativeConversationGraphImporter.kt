@@ -255,7 +255,7 @@ internal class NativeConversationGraphImporter(
             loops = loops,
             availableConversationIds = availableConversationIds,
             conversationSettings = rawConversations.mapNotNull { conversation ->
-                conversation.conversationSettings?.let { conversation.id to it }
+                conversation.conversationSettings?.let { conversation.id to it.copy(delegatedToolCeiling = null) }
             }.toMap(),
         )
     }

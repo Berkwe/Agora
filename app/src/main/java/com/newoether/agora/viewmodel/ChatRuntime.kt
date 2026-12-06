@@ -45,6 +45,7 @@ class ChatRuntime(
     internal val onConversationOpened: (String) -> Unit,
     onConversationIdle: (String) -> Unit,
     onConfirmShellCommand: suspend (String, String, String?, ShellActionDetail?, String) -> Boolean,
+    confirmAgentTool: suspend (String, String, String?) -> Boolean,
     registry: ConversationStateRegistry,
     providerRegistry: ProviderRegistry,
     localProvider: LocalProvider,
@@ -84,6 +85,8 @@ class ChatRuntime(
             sandboxFactory = sandboxFactory,
             additionalToolProviders = additionalToolProviders(),
             customProviders = { settings.customProviders.value },
+            settings = settings,
+            confirmAgentTool = confirmAgentTool,
             generatingConversationIds = {
                 registry.activeConversationIds.value + executionCoordinator.activeAutomationConversationIds.value
             },

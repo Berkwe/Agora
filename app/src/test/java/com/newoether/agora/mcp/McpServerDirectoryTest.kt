@@ -75,7 +75,7 @@ class McpServerDirectoryTest {
         assertSame(before, registry.snapshots.value)
         assertEquals(3, configs.value.size)
         coVerify(exactly = 0) { anyConstructed<McpProtocolClient>().listTools() }
-        coVerify(exactly = 0) { anyConstructed<McpProtocolClient>().callTool(any(), any()) }
+        coVerify(exactly = 0) { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) }
         verify(exactly = 0) { anyConstructed<McpProtocolClient>().close() }
     }
 
@@ -107,7 +107,7 @@ class McpServerDirectoryTest {
         assertEquals("invalid_server", parse(invalid.text).text("error"))
         assertSame(before, registry.snapshots.value)
         coVerify(exactly = 2) { anyConstructed<McpProtocolClient>().listTools() }
-        coVerify(exactly = 0) { anyConstructed<McpProtocolClient>().callTool(any(), any()) }
+        coVerify(exactly = 0) { anyConstructed<McpProtocolClient>().callTool(any(), any(), any()) }
         verify(exactly = 0) { anyConstructed<McpProtocolClient>().close() }
     }
 

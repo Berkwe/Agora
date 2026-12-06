@@ -4,6 +4,8 @@ import com.newoether.agora.api.util.MALFORMED_TOOL_CALL_NAME
 import com.newoether.agora.api.util.malformedToolCallResultText
 import android.app.Application
 import com.newoether.agora.api.ToolDefinition
+import com.newoether.agora.data.AgentToolCeiling
+import com.newoether.agora.data.AgentToolDecision
 import com.newoether.agora.data.MemoryManager
 import com.newoether.agora.data.SkillManager
 import com.newoether.agora.data.local.MessageEntity
@@ -14,6 +16,7 @@ import com.newoether.agora.model.ToolExecutionStates
 import com.newoether.agora.sandbox.SandboxManagerFactory
 import com.newoether.agora.tool.BuiltInToolNames
 import com.newoether.agora.tool.ImageGenToolProvider
+import com.newoether.agora.tool.McpToolProvider
 import com.newoether.agora.tool.MemoryToolProvider
 import com.newoether.agora.tool.SkillToolProvider
 import com.newoether.agora.tool.RagToolProvider
@@ -74,6 +77,8 @@ internal interface GenerationToolPresentationSource {
 internal class GenerationToolExecutor private constructor(
     private val providers: List<ToolProvider>,
     private val imageGenProvider: ImageGenToolProvider?,
+    private val readAgentCeiling: suspend (GenerationContext) -> AgentToolCeiling,
+    private val confirmAgentTool: ConfirmAgentTool?,
 ) : GenerationToolDefinitionSource, GenerationToolPresentationSource {
     companion object {
         private val FILE_TOOL_NAMES = setOf(
@@ -101,6 +106,8 @@ internal class GenerationToolExecutor private constructor(
                 description: String,
             ) -> Boolean,
             generatingConversationIds: () -> Set<String> = { emptySet() },
+            readAgentCeiling: suspend (GenerationContext) -> AgentToolCeiling,
+            confirmAgentTool: ConfirmAgentTool?,
         ): GenerationToolExecutor {
             val imageGenProvider = ImageGenToolProvider(app, sandboxFactory)
             val shellProvider = ShellToolProvider(
@@ -120,15 +127,20 @@ internal class GenerationToolExecutor private constructor(
                     shellProvider,
                 ) + additionalProviders,
                 imageGenProvider = imageGenProvider,
+                readAgentCeiling = readAgentCeiling,
+                confirmAgentTool = confirmAgentTool,
             )
         }
 
-        internal fun forTest(providers: List<ToolProvider>): GenerationToolExecutor =
-            GenerationToolExecutor(providers, imageGenProvider = null)
+        internal fun forTest(
+            providers: List<ToolProvider>,
+            readAgentCeiling: suspend (GenerationContext) -> AgentToolCeiling = { it.agentToolCeiling },
+            confirmAgentTool: ConfirmAgentTool? = null,
+        ): GenerationToolExecutor = GenerationToolExecutor(providers, null, readAgentCeiling, confirmAgentTool)
     }
 
     override fun definitions(context: GenerationContext): List<ToolDefinition> =
-        enabledProviders(context).flatMap { it.definitions(context) }
+        enabledProviders(context).flatMap { it.definitions(context) }.permitted(context)
 
     override fun minimalDefinitions(context: GenerationContext): List<ToolDefinition> =
         enabledProviders(context).flatMap { provider ->
@@ -137,7 +149,11 @@ internal class GenerationToolExecutor private constructor(
                 is WebSearchToolProvider -> provider.definitions(context)
                 else -> emptyList()
             }
-        }
+        }.permitted(context)
+
+    private fun List<ToolDefinition>.permitted(context: GenerationContext) = filter {
+        context.agentToolCeiling.decision(it.function.name) != AgentToolDecision.DENY
+    }
 
     /**
      * Providers this session still exposes. A provider that maps to no group is never hidden, so a
@@ -174,40 +190,40 @@ internal class GenerationToolExecutor private constructor(
                     else -> emptyList()
                 }
             }
-            group to definitions
+            group to definitions.permitted(context)
         }.toMap()
 
     fun imageDefinitions(context: GenerationContext): List<ToolDefinition> =
         imageGenProvider
             ?.takeIf { isGroupEnabled(SessionToolGroup.IMAGE, context) }
             ?.definitions(context)
-            .orEmpty()
+            .orEmpty().permitted(context)
 
     fun memoryDefinitions(context: GenerationContext): List<ToolDefinition> =
         providers.filterIsInstance<MemoryToolProvider>()
             .filter { isGroupEnabled(SessionToolGroup.MEMORY, context) }
-            .flatMap { it.definitions(context) }
+            .flatMap { it.definitions(context) }.permitted(context)
 
     fun webSearchDefinitions(context: GenerationContext): List<ToolDefinition> =
         providers.filterIsInstance<WebSearchToolProvider>()
             .filter { isGroupEnabled(SessionToolGroup.WEB, context) }
-            .flatMap { it.definitions(context) }
+            .flatMap { it.definitions(context) }.permitted(context)
 
     fun ragDefinitions(context: GenerationContext): List<ToolDefinition> =
         providers.filterIsInstance<RagToolProvider>()
             .filter { isGroupEnabled(SessionToolGroup.PAST_CONVERSATIONS, context) }
-            .flatMap { it.definitions(context) }
+            .flatMap { it.definitions(context) }.permitted(context)
 
     fun shellDefinitions(context: GenerationContext): List<ToolDefinition> =
         providers.filterIsInstance<ShellToolProvider>()
             .filter { isGroupEnabled(SessionToolGroup.TERMINAL, context) }
-            .flatMap { it.definitions(context) }
+            .flatMap { it.definitions(context) }.permitted(context)
             .filter { it.function.name !in FILE_TOOL_NAMES }
 
     fun fileDefinitions(context: GenerationContext): List<ToolDefinition> =
         providers.filterIsInstance<ShellToolProvider>()
             .filter { isGroupEnabled(SessionToolGroup.TERMINAL, context) }
-            .flatMap { it.definitions(context) }
+            .flatMap { it.definitions(context) }.permitted(context)
             .filter { it.function.name in FILE_TOOL_NAMES }
 
     override fun presentationMetadata(name: String, arguments: String?): ToolPresentationMetadata? {
@@ -293,6 +309,16 @@ internal class GenerationToolExecutor private constructor(
                         ),
                     )
                 }
+            if (provider is ShellToolProvider && !call.context.shellEnabled) {
+                return call.result(ToolExecutionResult("Shell tools are disabled", isError = true))
+            }
+            // MCP owns exact descriptor authorization in the Registry, including direct entry.
+            if (provider !is McpToolProvider && authorizeAgentTool(
+                    call.context, toolName, toolName, completeArguments, readAgentCeiling, confirmAgentTool,
+                ) == AgentToolDecision.DENY
+            ) {
+                return call.result(ToolExecutionResult("Tool permission denied: $toolName", isError = true))
+            }
             // A blocking provider must not pin the stream consumer forever. The detached attempt
             // lets the deadline stop awaiting immediately; cancellation still reaches cooperative
             // provider work and the tool round receives a recoverable error.

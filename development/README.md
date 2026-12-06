@@ -167,6 +167,7 @@ apply across those build boundaries.
 | Provider structured citations, citation persistence, marker cleanup, answer/source projection, citation copy/search/import/export, or citation accessibility | [citations.md](citations.md) |
 | Embedding-cache reads, semantic conversation search, RAG ranking, or search eligibility | [semantic-search.md](semantic-search.md) |
 | Generic Web Search providers/settings/tool execution or native provider-hosted web search | [web-search.md](web-search.md) |
+| Agent tool modes, overrides, approvals, and Subagent execution ceilings | [agent-tool-permissions.md](agent-tool-permissions.md) |
 | MCP fixed list/search/call tools, catalog discovery, target permission and cache-stable projection | [mcp-tools.md](mcp-tools.md) |
 | Persistent Skill files, Skill catalog prompt projection, Skill tools/settings, or Skill archive transport | [skills.md](skills.md) |
 | Application-level onboarding motion, settings category copy, or other non-message global UI behavior | [application-ui.md](application-ui.md) |

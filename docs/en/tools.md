@@ -30,3 +30,13 @@ Web search, active memory, saved memory, past-conversation access, and the globa
 Tool calls and results become part of the conversation protocol and can be sent to the selected model on subsequent passes. External tools receive the arguments needed for their call. Review each server and permission before enabling it.
 
 Image-generation and embedding credentials come from their selected providers; they are not separate universal tool secrets. See [MCP](mcp.md), [Automation](automation.md), [Shell](shell.md), and [Privacy & Security](privacy.md).
+
+## Agent Permissions
+
+Open **Settings → Tools → Agent Permissions** to set separate main-agent and subagent profiles:
+
+- **Read Only** allows known read operations. It blocks general shell commands, writes and remote MCP calls; a remote tool cannot make itself safe by claiming to be read-only.
+- **Confirm Changes** requires a one-time user decision for a change unless an applicable explicit exception allows it. No answer means the tool does not run. Provider-hosted tools that cannot stop for a local approval are unavailable unless the decision is Allow.
+- **Full Access** keeps the app's existing feature switches, operating-system permissions and any tool-specific approval. It is not unrestricted device access.
+
+Subagents start with no MCP grants. Grant an entire server or a named tool explicitly and use tool overrides to narrow the profile. A child cannot loosen its parent's restrictions. The displayed profile decision is the settings baseline; the current conversation, its captured permissions and the server may impose additional restrictions. A running call is not rolled back by a settings change. If shell is available, it can connect to services outside Agora's MCP tool layer; these settings do not provide network, process or credential isolation.

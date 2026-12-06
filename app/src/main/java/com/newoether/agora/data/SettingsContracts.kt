@@ -139,6 +139,8 @@ data class ConversationSettings(
     val lowContextModeEnabled: Boolean? = null,
     /** Tool groups this conversation hides from the model. Null means every group stays on. */
     val disabledToolGroups: Set<String>? = null,
+    /** Local authority captured from the owner at delegation; never imported or exported. */
+    val delegatedToolCeiling: AgentToolCeiling? = null,
 ) {
     fun isAllNull() = contextWindow == null && temperature == null && maxTokens == null && topP == null
         && frequencyPenalty == null && presencePenalty == null
@@ -147,5 +149,5 @@ data class ConversationSettings(
         && thinkingLevel == null && thinkingBudgetEnabled == null && thinkingBudgetTokens == null
         && openAiServiceTierEnabled == null && openAiServiceTier == null
         && webSearchEnabled == null && shellEnabled == null
-        && lowContextModeEnabled == null && disabledToolGroups == null
+        && lowContextModeEnabled == null && disabledToolGroups == null && delegatedToolCeiling == null
 }

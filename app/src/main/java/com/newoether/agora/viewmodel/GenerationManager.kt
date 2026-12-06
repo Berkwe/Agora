@@ -36,14 +36,6 @@ import kotlinx.coroutines.withContext
 /** Preserve-Context Compact refuses tool rounds without persisting them; bound the retries. */
 internal const val MAX_REFUSED_TOOL_ROUNDS = 4
 
-internal suspend fun acquireGenerationForegroundLease(
-    managedExternally: Boolean,
-    acquire: suspend () -> Boolean,
-): Boolean {
-    if (managedExternally) return false
-    return acquire()
-}
-
 class GenerationManager(
     private val app: Application,
     private val conversations: com.newoether.agora.data.repository.ConversationRepository,
@@ -54,6 +46,8 @@ class GenerationManager(
     additionalToolProviders: List<ToolProvider> = emptyList(),
     private val customProviders: () -> List<CustomProviderConfig> = { emptyList() },
     generatingConversationIds: () -> Set<String> = { emptySet() },
+    private val settings: com.newoether.agora.data.repository.SettingsRepository,
+    confirmAgentTool: suspend (String, String, String?) -> Boolean,
 ) {
     var onMessagePersisted: ((messageId: String, text: String) -> Unit)? = null
 
@@ -75,8 +69,10 @@ class GenerationManager(
         sandboxFactory = sandboxFactory,
         additionalProviders = additionalToolProviders,
         generatingConversationIds = generatingConversationIds,
+        readAgentCeiling = settings::currentAgentToolCeiling,
+        confirmAgentTool = confirmAgentTool,
         confirmShellCommand = { server, summary, conversationId, detail, description ->
-            onConfirmShellCommand?.invoke(server, summary, conversationId, detail, description) ?: true
+            onConfirmShellCommand?.invoke(server, summary, conversationId, detail, description) ?: false
         },
     )
     private val contextAccounting = GenerationContextAccounting(toolExecutor)
@@ -420,7 +416,7 @@ class GenerationManager(
                             proposedIdentity = proposedIdentity,
                             provider = provider,
                             messages = messages,
-                            config = providerConfig,
+                            config = providerConfig.restrictHostedTools(settings.currentAgentToolCeiling(ctx)),
                             requestTrace = providerRequestTrace,
                         ),
                         callbacks = ProviderPassExecutionCallbacks(

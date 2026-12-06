@@ -194,6 +194,8 @@ class TaskExecutionEngine(
         // interaction bar, or as a notification while that screen is not showing.
         additionalToolProviders = listOf(mcpToolProvider, AskUserToolProvider(askUser)) + additionalTools(),
         customProviders = { settings.customProviders.value },
+        settings = settings,
+        confirmAgentTool = shellConfirmation::confirmToolOnce,
         generatingConversationIds = {
             generationRegistry.activeConversationIds.value + executionCoordinator.activeAutomationConversationIds.value
         },
@@ -366,6 +368,13 @@ class TaskExecutionEngine(
             )
             val taskContext = (contextOverride ?: captured.context).copy(
                 conversationId = conversationId,
+                subagentCaller = captured.context.subagentCaller,
+                agentToolCeiling = captured.context.agentToolCeiling.intersect(
+                    contextOverride?.agentToolCeiling ?: captured.context.agentToolCeiling,
+                ),
+                mcpToolsEnabled = (contextOverride?.mcpToolsEnabled ?: true) && captured.context.mcpToolsEnabled,
+                shellEnabled = (contextOverride?.shellEnabled ?: true) && captured.context.shellEnabled,
+                disabledToolGroups = captured.context.disabledToolGroups + contextOverride?.disabledToolGroups.orEmpty(),
                 toolEffectIdentity = null,
                 todoEnabled = (contextOverride?.todoEnabled ?: true) && captured.context.todoEnabled,
                 subagentToolsEnabled = captured.context.subagentToolsEnabled && contextOverride == null,

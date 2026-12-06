@@ -647,6 +647,9 @@ remains. Historical stored conversation rows keep their original arguments and r
 Other argument schemas and edit operations remain unchanged. Only exact unmodified built-in prompt
 versions are migrated; custom prompts and stored conversation history are never renamed in place.
 
+Execution and definition filtering for [agent tool permissions](agent-tool-permissions.md) use the
+ordinary Run and tool-effect boundary.
+
 ## 8.14 Isolated Subagents
 Subagents are ordinary conversations with indexed `parentConversationId` ownership, reachable through
 parent-family navigation and using the canonical generation, tools, Stop and branch pipelines.
