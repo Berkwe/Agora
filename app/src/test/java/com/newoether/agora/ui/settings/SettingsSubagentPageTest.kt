@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.newoether.agora.R
 import com.newoether.agora.data.CustomProviderConfig
+import com.newoether.agora.data.SubagentThinkingSettings
 import com.newoether.agora.data.repository.SettingsRepository
 import com.newoether.agora.viewmodel.ChatViewModel
 import io.mockk.every
@@ -70,6 +71,7 @@ class SettingsSubagentPageTest {
     private var globalModels by mutableStateOf(setOf(alpha, beta, gamma))
     private var recommended by mutableStateOf<String?>(null)
     private val additions = mutableListOf<Set<String>>()
+    private var thinking by mutableStateOf<Map<String, SubagentThinkingSettings>>(emptyMap())
     private val removals = mutableListOf<String>()
     private val recommendations = mutableListOf<String?>()
     private val enableChanges = mutableListOf<Boolean>()
@@ -95,6 +97,7 @@ class SettingsSubagentPageTest {
             R.string.subagents_capsule_display_individual,
             R.string.subagents_capsule_display_grouped,
             R.string.subagents_model_list_title,
+            R.string.subagents_model_thinking,
             R.string.subagents_recommended_model_title,
             R.string.subagents_no_recommended_model,
             R.string.subagents_no_models,
@@ -144,6 +147,10 @@ class SettingsSubagentPageTest {
             onRecommendedModelChange = {
                 recommendations += it
                 recommended = it
+            },
+            subagentThinking = thinking,
+            onSubagentThinkingChange = { model, value ->
+                thinking = if (value == null) thinking - model else thinking + (model to value)
             },
             onBack = { backs++ },
             capsuleDisplayMode = capsuleMode,
@@ -496,6 +503,27 @@ class SettingsSubagentPageTest {
         dialogModel("Alpha").assertDoesNotExist()
         compose.onNodeWithText(text(R.string.provider_add)).performClick()
         compose.runOnIdle { assertEquals(listOf(setOf(beta)), additions) }
+    }
+
+    @Test
+    fun modelThinkingCanBeCustomizedAndResetToInheritance() {
+        configured = setOf(alpha, beta)
+        show()
+        fun openEditor() {
+            compose.onNodeWithTag("subagent-model:$beta").performScrollTo().performClick()
+            compose.onNodeWithText(text(R.string.subagents_model_thinking)).performClick()
+        }
+        openEditor()
+        compose.onNodeWithTag("subagent-thinking-controls").assertDoesNotExist()
+        compose.onNodeWithTag("subagent-thinking-inherit").performClick()
+        compose.onNodeWithTag("subagent-thinking-controls").assertExists()
+        compose.onNodeWithText(text(R.string.provider_save)).performClick()
+        compose.runOnIdle { assertEquals(mapOf(beta to SubagentThinkingSettings()), thinking) }
+        openEditor()
+        compose.onNodeWithTag("subagent-thinking-controls").assertExists()
+        compose.onNodeWithTag("subagent-thinking-inherit").performClick()
+        compose.onNodeWithText(text(R.string.provider_save)).performClick()
+        compose.runOnIdle { assertTrue(thinking.isEmpty()) }
     }
 
     @Test

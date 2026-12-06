@@ -663,6 +663,13 @@ creating a child. Changes do not cancel or alter admitted child work, follow-up 
 Child context contains only its explicit task and its own subsequent messages. Conversation-history tools are disabled in
 children so they cannot read the parent's history indirectly. Other tool access and conversation
 settings inherit the parent's admitted access, subject to current global permission switches.
+Each allowed model may have a user-owned Default Thinking override in Settings → Subagents.
+No preference (including older installs/archives) preserves the legacy thinking inheritance,
+including unset fields that fall back to global Generation defaults. At spawn, a saved preference
+replaces only the four thinking fields of the child's ordinary settings transfer: enabled, effort,
+budget enabled, and budget tokens. That transfer completes before generation admission; the ordinary
+request builder and provider adapter apply the child model's thinking capability and wire format.
+Later changes affect new children only. No spawn-tool argument or permission is added by this setting.
 `SubagentManager` owns launch/cancellation and completion-outbox delivery, never Run state.
 Per-parent total capacity defaults to 16 (range 1–16); simultaneous child generation defaults to 4
 (range 1–16, no greater than total). Neither has an unlimited value. Total counts all currently linked

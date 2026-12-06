@@ -6,6 +6,10 @@
     <string name="subagent_stopped">停止済み</string>
     <string name="subagent_idle">待機中</string>
     <string name="subagents_model_list_title">モデル一覧</string>
+    <string name="subagents_model_thinking">既定の思考設定</string>
+    <string name="subagents_model_thinking_title">既定の思考設定：%1$s</string>
+    <string name="subagents_thinking_inherit">親の会話から引き継ぐ</string>
+    <string name="subagents_thinking_inherit_desc">親の会話の思考設定を使用します。変更は新しく起動するサブエージェントにのみ適用されます。</string>
     <string name="subagents_recommended_model_title">推奨モデル</string>
     <string name="subagents_no_recommended_model">指定なし</string>
     <string name="subagents_no_models">モデルが追加されていません</string>

@@ -49,8 +49,12 @@ import com.newoether.agora.data.DEFAULT_SUBAGENT_MAX_TOTAL
 import com.newoether.agora.data.SUBAGENT_MAX_CONCURRENT_RANGE
 import com.newoether.agora.data.SUBAGENT_MAX_TOTAL_RANGE
 import com.newoether.agora.data.SubagentCapsuleDisplayModes
+import com.newoether.agora.data.SubagentThinkingSettings
+import com.newoether.agora.data.thinkingCapabilityForSelectedModel
 import com.newoether.agora.data.modelAliasDisplayName
 import com.newoether.agora.data.providerDisplayName
+import com.newoether.agora.data.repository.setSubagentThinking
+import com.newoether.agora.data.repository.subagentThinking
 import com.newoether.agora.model.ModelId
 import com.newoether.agora.ui.components.AgoraDropdownMenu
 import com.newoether.agora.ui.components.AgoraDropdownMenuItem
@@ -69,6 +73,7 @@ fun SettingsSubagentPage(viewModel: ChatViewModel, onBack: () -> Unit) {
     val subagentRecommendedModel by viewModel.settings.subagentRecommendedModel.collectAsState()
     val capsuleDisplayMode by viewModel.settings.subagentCapsuleDisplayMode.collectAsState()
     val enabledModels by viewModel.settings.enabledModels.collectAsState()
+    val subagentThinking by remember(viewModel) { viewModel.settings.subagentThinking }.collectAsState(emptyMap())
     val modelAliases by viewModel.settings.modelAliases.collectAsState()
     val customProviders by viewModel.settings.customProviders.collectAsState()
 
@@ -83,6 +88,8 @@ fun SettingsSubagentPage(viewModel: ChatViewModel, onBack: () -> Unit) {
         onAddModels = viewModel.settings::addSubagentModels,
         onRemoveModel = viewModel.settings::removeSubagentModel,
         onRecommendedModelChange = viewModel.settings::setSubagentRecommendedModel,
+        subagentThinking = subagentThinking,
+        onSubagentThinkingChange = { model, value -> viewModel.settings.setSubagentThinking(model, value) },
         onBack = onBack,
         capsuleDisplayMode = capsuleDisplayMode,
         onCapsuleDisplayModeChange = viewModel.settings::setSubagentCapsuleDisplayMode,
@@ -116,6 +123,8 @@ internal fun SettingsSubagentContent(
     onSubagentMaxConcurrentChange: (Int) -> Unit = {},
     subagentDeleteEnabled: Boolean = false,
     onSubagentDeleteEnabledChange: (Boolean) -> Unit = {},
+    subagentThinking: Map<String, SubagentThinkingSettings> = emptyMap(),
+    onSubagentThinkingChange: (String, SubagentThinkingSettings?) -> Unit = { _, _ -> },
 ) {
     val allowedModels = remember(subagentEnabledModels, enabledModels) {
         subagentEnabledModels.orEmpty().intersect(enabledModels).sorted()
@@ -127,6 +136,7 @@ internal fun SettingsSubagentContent(
     var showRecommendedDialog by remember(subagentToolsEnabled) { mutableStateOf(false) }
     var showAddDialog by remember(subagentToolsEnabled) { mutableStateOf(false) }
     var showMenuForModel by remember(subagentToolsEnabled) { mutableStateOf<String?>(null) }
+    var thinkingModel by remember(subagentToolsEnabled, allowedModels) { mutableStateOf<String?>(null) }
     var showDisplayMenu by remember { mutableStateOf(false) }
     val displayMode = SubagentCapsuleDisplayModes.normalize(capsuleDisplayMode)
     val displayOptions = listOf(
@@ -284,6 +294,14 @@ internal fun SettingsSubagentContent(
                                                 onDismissRequest = { showMenuForModel = null },
                                             ) {
                                                 AgoraDropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.subagents_model_thinking)) },
+                                                    leadingIcon = { Icon(painterResource(R.drawable.neurology_24), null) },
+                                                    onClick = {
+                                                        showMenuForModel = null
+                                                        thinkingModel = model
+                                                    },
+                                                )
+                                                AgoraDropdownMenuItem(
                                                     text = {
                                                         Text(
                                                             stringResource(R.string.delete),
@@ -399,6 +417,21 @@ internal fun SettingsSubagentContent(
                 ),
             )
         }
+    }
+
+    thinkingModel?.let { model ->
+        SubagentThinkingDialog(
+            modelLabel = modelAliasDisplayName(model, modelAliases, customProviders),
+            saved = subagentThinking[model],
+            capability = remember(model, customProviders) {
+                thinkingCapabilityForSelectedModel(model, customProviders)
+            },
+            onSave = { value ->
+                onSubagentThinkingChange(model, value)
+                thinkingModel = null
+            },
+            onDismiss = { thinkingModel = null },
+        )
     }
 
     if (subagentToolsEnabled && showRecommendedDialog) {

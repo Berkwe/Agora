@@ -16,6 +16,12 @@ Agora sends only parameters supported by the selected provider protocol.
 
 Enable a thinking budget and choose either a token budget or a supported reasoning level: **Minimal**, **Low**, **Medium**, **High**, **xHigh**, or **Max**. Provider and model support varies; unsupported controls may be ignored or translated by that provider adapter.
 
+### Subagent defaults
+
+Under **Settings → Subagents → Models**, open an allowed model’s menu and choose **Default Thinking**. Leave **Inherit from parent** on to use the parent conversation’s thinking settings, with the usual global Generation defaults for any unset fields. Turn inheritance off to choose that model’s thinking toggle, effort, or budget where supported.
+
+The choice is saved on newly spawned child conversations. Changing or clearing the default does not rewrite existing subagents or active requests. Thinking settings do not grant tools or change permissions.
+
 ## OpenAI-compatible service tier
 
 For compatible endpoints, the service tier can be **Off**, **Auto**, **Default**, **Flex**, or **Fast**. Availability, latency, and billing are controlled by the provider.

@@ -117,6 +117,7 @@ internal val SUBAGENT_DELETE_ENABLED = booleanPreferencesKey("subagent_delete_en
 internal val SUBAGENT_MAX_TOTAL = intPreferencesKey("subagent_max_total")
 internal val SUBAGENT_MAX_CONCURRENT = intPreferencesKey("subagent_max_concurrent")
 internal val SUBAGENT_CAPSULE_DISPLAY_MODE = stringPreferencesKey("subagent_capsule_display_mode")
+internal val SUBAGENT_THINKING_BY_MODEL = stringPreferencesKey("subagent_thinking_by_model")
 internal val SUBAGENT_ENABLED_MODELS = stringSetPreferencesKey("subagent_enabled_models")
 internal val SUBAGENT_RECOMMENDED_MODEL = stringPreferencesKey("subagent_recommended_model")
 internal val SHELL_DEVICES_JSON = stringPreferencesKey("shell_devices_json")

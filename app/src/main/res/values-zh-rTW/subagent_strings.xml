@@ -6,6 +6,10 @@
     <string name="subagent_stopped">已停止</string>
     <string name="subagent_idle">閒置</string>
     <string name="subagents_model_list_title">模型列表</string>
+    <string name="subagents_model_thinking">預設思考</string>
+    <string name="subagents_model_thinking_title">預設思考：%1$s</string>
+    <string name="subagents_thinking_inherit">繼承父對話</string>
+    <string name="subagents_thinking_inherit_desc">使用父對話的思考設定。這裡的變更僅適用於新啟動的子代理。</string>
     <string name="subagents_recommended_model_title">推薦模型</string>
     <string name="subagents_no_recommended_model">不指定</string>
     <string name="subagents_no_models">未新增模型</string>

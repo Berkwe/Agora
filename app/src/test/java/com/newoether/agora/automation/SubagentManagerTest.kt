@@ -1,5 +1,7 @@
 package com.newoether.agora.automation
 
+import com.newoether.agora.data.SettingsModelPreferenceStore
+import com.newoether.agora.data.SubagentThinkingSettings
 import com.newoether.agora.data.local.*
 import com.newoether.agora.data.repository.*
 import com.newoether.agora.model.*
@@ -24,6 +26,7 @@ class SubagentManagerTest {
         val summaries = MutableStateFlow<List<SubagentSummary>>(emptyList())
         val dao = mockk<ChatDao>(relaxed = true)
         val settings = mockk<SettingsRepository>(relaxed = true)
+        val thinking = MutableStateFlow<Map<String, SubagentThinkingSettings>>(emptyMap())
         val transfers = mockk<ConversationSettingsTransferCoordinator>()
         val engine = mockk<TaskExecutionEngine>()
         val registry = ConversationStateRegistry {}
@@ -106,6 +109,11 @@ class SubagentManagerTest {
             }
             coEvery { settings.getSubagentMaxTotal() } returns 16
             every { settings.conversationSettings } returns MutableStateFlow(emptyMap())
+            coEvery { settings.readAgentToolPermissions() } returns com.newoether.agora.data.AgentToolPermissions()
+            every { settings.agentToolPermissions } returns MutableStateFlow(com.newoether.agora.data.AgentToolPermissions())
+            every { settings.settingsManager.modelPreferenceStore } returns mockk<SettingsModelPreferenceStore> {
+                every { subagentThinking } returns thinking
+            }
             coEvery { transfers.complete(any()) } returns true
             coEvery { engine.stopConversationAndAwait(any()) } returns Unit
             coEvery { engine.runOnceWithAutomationGuardsHeld(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {

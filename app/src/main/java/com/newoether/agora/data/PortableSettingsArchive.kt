@@ -140,6 +140,7 @@ internal object PortableSettingsArchive {
         put("subagentCapsuleDisplayMode", JsonPrimitive(sm.subagentCapsuleDisplayMode.first()))
         putEncoded("subagentEnabledModels", sm.subagentEnabledModels.first())
         putNullableString("subagentRecommendedModel", sm.subagentRecommendedModel.first())
+        putEncoded("subagentThinking", sm.subagentThinking.first())
         putEncoded("shellDevices", sm.shellDevices.first().map(ShellDeviceConfig::withoutSecrets))
         put("automationToolsEnabled", JsonPrimitive(sm.automationToolsEnabled.first()))
         put("exactExecutionEnabled", JsonPrimitive(sm.exactExecutionEnabled.first()))
@@ -467,6 +468,9 @@ internal object PortableSettingsArchive {
             if (recommended in sm.subagentModelIds.first()) {
                 sm.saveSubagentRecommendedModel(recommended)
             }
+        }
+        obj.decode<Map<String, SubagentThinkingSettings>>("subagentThinking")?.forEach { (model, thinking) ->
+            sm.saveSubagentThinking(remapModel(model), thinking)
         }
         val shellElement = obj["shellDevices"]
         if (shellElement != null || replace) {

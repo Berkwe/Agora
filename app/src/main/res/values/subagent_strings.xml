@@ -6,6 +6,10 @@
     <string name="subagent_stopped">Stopped</string>
     <string name="subagent_idle">Idle</string>
     <string name="subagents_model_list_title">Models</string>
+    <string name="subagents_model_thinking">Default Thinking</string>
+    <string name="subagents_model_thinking_title">Default Thinking: %1$s</string>
+    <string name="subagents_thinking_inherit">Inherit from parent</string>
+    <string name="subagents_thinking_inherit_desc">Use the parent conversation’s thinking settings. Changes here apply to newly spawned subagents.</string>
     <string name="subagents_recommended_model_title">Recommended Model</string>
     <string name="subagents_no_recommended_model">No Preference</string>
     <string name="subagents_no_models">No Models Added</string>

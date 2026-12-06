@@ -6,6 +6,10 @@
     <string name="subagent_stopped">Arrêté</string>
     <string name="subagent_idle">Inactif</string>
     <string name="subagents_model_list_title">Modèles</string>
+    <string name="subagents_model_thinking">Raisonnement par défaut</string>
+    <string name="subagents_model_thinking_title">Raisonnement par défaut : %1$s</string>
+    <string name="subagents_thinking_inherit">Hériter de la conversation parente</string>
+    <string name="subagents_thinking_inherit_desc">Utilise les réglages de raisonnement de la conversation parente. Les modifications concernent uniquement les nouveaux sous-agents.</string>
     <string name="subagents_recommended_model_title">Modèle recommandé</string>
     <string name="subagents_no_recommended_model">Aucune préférence</string>
     <string name="subagents_no_models">Aucun modèle ajouté</string>

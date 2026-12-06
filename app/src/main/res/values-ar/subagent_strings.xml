@@ -6,6 +6,10 @@
     <string name="subagent_stopped">متوقف</string>
     <string name="subagent_idle">خامل</string>
     <string name="subagents_model_list_title">النماذج</string>
+    <string name="subagents_model_thinking">التفكير الافتراضي</string>
+    <string name="subagents_model_thinking_title">التفكير الافتراضي: %1$s</string>
+    <string name="subagents_thinking_inherit">وراثة من المحادثة الأم</string>
+    <string name="subagents_thinking_inherit_desc">استخدام إعدادات التفكير للمحادثة الأم. تنطبق التغييرات هنا على الوكلاء الفرعيين الجدد فقط.</string>
     <string name="subagents_recommended_model_title">النموذج الموصى به</string>
     <string name="subagents_no_recommended_model">بلا تفضيل</string>
     <string name="subagents_no_models">لم تتم إضافة نماذج</string>

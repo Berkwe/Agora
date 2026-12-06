@@ -6,6 +6,10 @@
     <string name="subagent_stopped">Gestoppt</string>
     <string name="subagent_idle">Bereit</string>
     <string name="subagents_model_list_title">Modelle</string>
+    <string name="subagents_model_thinking">Standard-Denkmodus</string>
+    <string name="subagents_model_thinking_title">Standard-Denkmodus: %1$s</string>
+    <string name="subagents_thinking_inherit">Vom übergeordneten Chat übernehmen</string>
+    <string name="subagents_thinking_inherit_desc">Verwendet die Denkeinstellungen des übergeordneten Chats. Änderungen gelten nur für neu gestartete Subagenten.</string>
     <string name="subagents_recommended_model_title">Empfohlenes Modell</string>
     <string name="subagents_no_recommended_model">Keine Präferenz</string>
     <string name="subagents_no_models">Keine Modelle hinzugefügt</string>

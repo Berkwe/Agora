@@ -6,6 +6,10 @@
     <string name="subagent_stopped">Detenido</string>
     <string name="subagent_idle">Inactivo</string>
     <string name="subagents_model_list_title">Modelos</string>
+    <string name="subagents_model_thinking">Razonamiento predeterminado</string>
+    <string name="subagents_model_thinking_title">Razonamiento predeterminado: %1$s</string>
+    <string name="subagents_thinking_inherit">Heredar de la conversación principal</string>
+    <string name="subagents_thinking_inherit_desc">Usa los ajustes de razonamiento de la conversación principal. Los cambios solo se aplican a los subagentes nuevos.</string>
     <string name="subagents_recommended_model_title">Modelo recomendado</string>
     <string name="subagents_no_recommended_model">Sin preferencia</string>
     <string name="subagents_no_models">No hay modelos añadidos</string>

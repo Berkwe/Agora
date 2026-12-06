@@ -1,6 +1,8 @@
 package com.newoether.agora.automation
 
 import com.newoether.agora.data.local.ChatEntity
+import com.newoether.agora.data.repository.getSubagentThinking
+import com.newoether.agora.data.subagentConversationSettings
 import com.newoether.agora.data.repository.*
 import com.newoether.agora.model.RunEffectIdentity
 import com.newoether.agora.model.SubagentCompletion
@@ -71,7 +73,10 @@ class SubagentManager(
             scope.coroutineContext.ensureActive()
             conversations.createSubagent(
                 identity, child,
-                settings.conversationSettings.value[parent.id]?.let { Json.encodeToString(it) },
+                subagentConversationSettings(
+                    inherited = settings.conversationSettings.value[parent.id],
+                    thinking = settings.getSubagentThinking(modelId),
+                )?.let { Json.encodeToString(it) },
                 maxSubagents = settings.getSubagentMaxTotal(),
             )
             currentCoroutineContext().ensureActive()

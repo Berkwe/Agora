@@ -6,6 +6,10 @@
     <string name="subagent_stopped">Đã dừng</string>
     <string name="subagent_idle">Chờ</string>
     <string name="subagents_model_list_title">Danh sách mô hình</string>
+    <string name="subagents_model_thinking">Suy luận mặc định</string>
+    <string name="subagents_model_thinking_title">Suy luận mặc định: %1$s</string>
+    <string name="subagents_thinking_inherit">Kế thừa từ cuộc trò chuyện cha</string>
+    <string name="subagents_thinking_inherit_desc">Dùng cài đặt suy luận của cuộc trò chuyện cha. Các thay đổi chỉ áp dụng cho tác nhân phụ mới.</string>
     <string name="subagents_recommended_model_title">Mô hình đề xuất</string>
     <string name="subagents_no_recommended_model">Không chỉ định</string>
     <string name="subagents_no_models">Chưa thêm mô hình</string>

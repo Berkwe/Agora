@@ -118,6 +118,29 @@ class SubagentModelSettingsArchiveTest {
         }
     }
 
+    @Test fun modelThinkingIsOptInAndSurvivesPortableRoundTrip() = runTest {
+        withSettings { manager, context ->
+            val a = "P:a"
+            val b = "P:b"
+            manager.saveEnabledModels(setOf(a, b))
+            manager.addSubagentModels(setOf(a))
+            assertTrue(manager.subagentThinking.first().isEmpty())
+            val requested = SubagentThinkingSettings(enabled = false, effort = "high")
+            manager.saveSubagentThinking(a, requested)
+            manager.saveSubagentThinking(b, SubagentThinkingSettings())
+            assertEquals(mapOf(a to requested), SettingsManager(context).subagentThinking.first())
+            val exported = PortableSettingsArchive.toJsonObject(manager, false)
+            restore(manager, "{}")
+            assertEquals(mapOf(a to requested), manager.subagentThinking.first())
+            restore(manager, "{}", replace = true)
+            assertTrue(manager.subagentThinking.first().isEmpty())
+            PortableSettingsArchive.restoreFromJsonObject(exported, manager, true, false, null) { it }
+            assertEquals(mapOf(a to requested), manager.subagentThinking.first())
+            manager.saveSubagentThinking(a, null)
+            assertTrue(manager.subagentThinking.first().isEmpty())
+        }
+    }
+
     private suspend fun restore(manager: SettingsManager, text: String, replace: Boolean = false) {
         PortableSettingsArchive.restoreFromJsonObject(
             Json.parseToJsonElement(text).jsonObject, manager, replace, false, null,

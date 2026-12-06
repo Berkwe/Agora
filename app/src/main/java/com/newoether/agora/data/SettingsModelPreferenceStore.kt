@@ -111,6 +111,19 @@ internal class SettingsModelPreferenceStore(
     val subagentRecommendedModel: Flow<String?> = dataStore.data.map { it[SUBAGENT_RECOMMENDED_MODEL] }
     val subagentModelIds: Flow<Set<String>> = dataStore.data.map { it.allowedSubagentModels() }
 
+    val subagentThinking: Flow<Map<String, SubagentThinkingSettings>> = dataStore.data.map {
+        it.readSubagentThinking(json)
+    }
+
+    suspend fun saveSubagentThinking(model: String, value: SubagentThinkingSettings?) {
+        dataStore.edit { prefs ->
+            if (value != null && model !in prefs.allowedSubagentModels()) return@edit
+            val updated = prefs.readSubagentThinking(json).toMutableMap()
+            if (value == null) updated.remove(model) else updated[model] = value.normalized()
+            prefs.writeSubagentThinking(json, updated)
+        }
+    }
+
     private fun Preferences.allowedSubagentModels(): Set<String> {
         val enabled = this[ENABLED_MODELS] ?: emptySet()
         return this[SUBAGENT_ENABLED_MODELS].orEmpty().intersect(enabled)
@@ -402,6 +415,11 @@ internal class SettingsModelPreferenceStore(
             replaceNullableReference(IMAGE_GEN_MODEL)
             replaceNullableReference(CONTEXT_COMPACT_MODEL)
             replaceNullableReference(SUBAGENT_RECOMMENDED_MODEL)
+            val thinking = prefs.readSubagentThinking(json).toMutableMap()
+            thinking.remove(oldModelId)?.let { value ->
+                if (newModelId != null) thinking.putIfAbsent(newModelId, value)
+                prefs.writeSubagentThinking(json, thinking)
+            }
         }
     }
 
@@ -608,6 +626,12 @@ internal class SettingsModelPreferenceStore(
                 (rawSubagentModels != null && rawSubagentModels != subagentModels) ||
                 (rawTranscriptionModels != null &&
                     rawTranscriptionModels != transcriptionModels)
+            val thinking = prefs.readSubagentThinking(json)
+            val remappedThinking = remapModelPreferenceKeys(thinking, migrationMap)
+            if (remappedThinking != thinking) {
+                prefs.writeSubagentThinking(json, remappedThinking)
+                modelReferencesChanged = true
+            }
             val scalarKeys = listOf(
                 SELECTED_MODEL,
                 TITLE_GENERATION_MODEL,
@@ -749,52 +773,3 @@ internal class SettingsModelPreferenceStore(
         }
     }
 }
-
-/**
- * Renames a Provider's fetched catalog and every model reference that still spells the Provider by
- * name. A custom Provider's model IDs carry its stable ID, so those references stay untouched; only
- * "<providerName>:<model>" forms are remapped. Callers run this inside the same DataStore edit that
- * renames the Provider, so a rename can never strand the catalog or clear the model list.
- */
-internal fun MutablePreferences.renameProviderModelReferences(
-    json: Json,
-    oldName: String,
-    newName: String,
-) {
-    if (oldName == newName) return
-    val migration = mapOf(oldName to newName)
-    val remap: (String) -> String = { it.remapProviderReference(migration) }
-
-    runCatching {
-        json.decodeFromString<MutableMap<String, List<String>>>(this[AVAILABLE_MODELS_JSON] ?: "{}")
-    }.getOrNull()?.let { catalogs ->
-        catalogs.remove(oldName)?.let { catalogs[newName] = it }
-        this[AVAILABLE_MODELS_JSON] = json.encodeToString(catalogs)
-    }
-    listOf(CUSTOM_MODELS, ENABLED_MODELS, IMAGE_TRANSCRIPTION_ENABLED_MODELS, SUBAGENT_ENABLED_MODELS)
-        .forEach { key ->
-            this[key]?.let { models -> this[key] = models.mapTo(linkedSetOf(), remap) }
-        }
-    listOf(
-        SELECTED_MODEL,
-        TITLE_GENERATION_MODEL,
-        IMAGE_TRANSCRIPTION_MODEL,
-        IMAGE_GEN_MODEL,
-        CONTEXT_COMPACT_MODEL,
-        SUBAGENT_RECOMMENDED_MODEL,
-    ).forEach { key ->
-        this[key]?.let { modelId -> this[key] = remap(modelId) }
-    }
-    runCatching { json.decodeFromString<Map<String, String>>(this[MODEL_ALIASES_JSON] ?: "{}") }
-        .getOrNull()?.let { aliases ->
-            this[MODEL_ALIASES_JSON] = json.encodeToString(remapModelPreferenceKeys(aliases, migration))
-        }
-    runCatching { json.decodeFromString<Map<String, Boolean>>(this[MODEL_PROVIDER_NAMES_JSON] ?: "{}") }
-        .getOrNull()?.let { visibility ->
-            this[MODEL_PROVIDER_NAMES_JSON] =
-                json.encodeToString(remapModelPreferenceKeys(visibility, migration))
-        }
-    // The catalog belongs to a different Provider key now, so the old fetch result is not evidence.
-    remove(LAST_MODELS_FETCH_FINGERPRINT)
-}
-
