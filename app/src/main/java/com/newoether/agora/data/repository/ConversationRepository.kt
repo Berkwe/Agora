@@ -260,6 +260,16 @@ class ConversationRepository(
         ).also { claimMessageDirectories(it.messages) }
     }
 
+    suspend fun appendLiveUserMessage(
+        conversationId: String,
+        message: MessageEntity,
+        at: Long = System.currentTimeMillis(),
+    ): RunGraphCommit? = withSemanticTransaction(listOf(message.id), at) {
+        chatDao.appendLiveUserMessage(conversationId, message, at)?.also {
+            claimMessageDirectories(it.messages)
+        }
+    }
+
     suspend fun createConversationRunWithMessages(
         conversation: ChatEntity,
         run: RunEntity,

@@ -1004,4 +1004,5 @@
     <string name="orchestration_artifacts_title">Blackboard Artifacts</string>
     <string name="orchestration_mail_title">Recent Peer Mail</string>
     <string name="orchestration_no_activity">No active resource locks, artifacts, or peer mail yet.</string>
+    <string name="send_queued_now">Send now</string>
 </resources>

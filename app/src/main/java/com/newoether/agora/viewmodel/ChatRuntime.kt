@@ -172,6 +172,14 @@ class ChatRuntime(
         shareFailureText = { reason -> appContext.getString(R.string.conversation_share_failed, reason) },
     )
 
+    internal val directQueuedSend = DirectQueuedMessageInjector(
+        appContext = appContext,
+        conversations = conversations,
+        registry = registry,
+        clients = clients,
+        scope = scope,
+    )
+
     init {
         // The runtime is the registry's single, process-lifetime callback owner.
         registry.attachUiCallbacks(this) { state ->

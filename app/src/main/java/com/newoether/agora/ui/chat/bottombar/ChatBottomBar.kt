@@ -161,6 +161,7 @@ internal fun ChatBottomBar(
     queuedSends: List<QueuedSend> = emptyList(),
     onRemoveQueuedSend: (String) -> Unit = {},
     onSendQueuedNow: () -> Unit = {},
+    onSendQueuedItemNow: (String) -> Unit = {},
     isStopping: Boolean = false,
     attachmentIngress: ComposerAttachmentIngress? = null,
     voiceChatEntry: ComposerVoiceChatEntry? = null,
@@ -302,6 +303,7 @@ internal fun ChatBottomBar(
             ComposerStatusColumn(
                 queuedSends = queuedSends,
                 onRemoveQueuedSend = onRemoveQueuedSend,
+                onSendQueuedItemNow = onSendQueuedItemNow,
                 modifier = Modifier.zIndex(0f),
             )
         },

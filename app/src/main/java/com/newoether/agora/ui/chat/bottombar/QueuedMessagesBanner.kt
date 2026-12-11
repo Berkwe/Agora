@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
@@ -30,9 +31,10 @@ import com.newoether.agora.viewmodel.QueuedSend
 internal fun QueuedMessageRow(
     queued: QueuedSend,
     onRemove: () -> Unit,
+    onSendNow: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    QueuedMessageRow(queued.text, queued.attachments.size, onRemove, modifier)
+    QueuedMessageRow(queued.text, queued.attachments.size, onRemove, onSendNow, modifier)
 }
 
 @Composable
@@ -40,6 +42,7 @@ internal fun QueuedMessageRow(
     text: String,
     attachmentCount: Int = 0,
     onRemove: (() -> Unit)? = null,
+    onSendNow: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -75,6 +78,14 @@ internal fun QueuedMessageRow(
                     style = MaterialTheme.typography.labelSmall,
                 )
                 Spacer(Modifier.width(4.dp))
+            }
+            if (onSendNow != null) IconButton(onClick = onSendNow, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Rounded.ArrowUpward,
+                    contentDescription = stringResource(R.string.send_queued_now),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
             }
             if (onRemove != null) IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
                 Icon(
