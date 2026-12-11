@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
@@ -105,6 +106,7 @@ internal fun messageSourceIcon(kind: MessageSource.Kind): ImageVector = when (ki
     MessageSource.Kind.LOOP -> Icons.Rounded.Repeat
     MessageSource.Kind.SUBAGENT -> Icons.Rounded.AccountTree
     MessageSource.Kind.ASK_USER -> Icons.Rounded.QuestionAnswer
+    MessageSource.Kind.ORCHESTRATION -> Icons.Rounded.Forum
 }
 
 @Composable
@@ -114,4 +116,5 @@ private fun sourceIconAndLabel(kind: MessageSource.Kind): Pair<ImageVector, Stri
         MessageSource.Kind.LOOP -> R.string.message_source_loop
         MessageSource.Kind.SUBAGENT -> R.string.message_source_subagent
         MessageSource.Kind.ASK_USER -> R.string.message_source_ask_user
+        MessageSource.Kind.ORCHESTRATION -> R.string.message_source_orchestration
     })

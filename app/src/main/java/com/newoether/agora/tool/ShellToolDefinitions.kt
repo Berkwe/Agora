@@ -40,7 +40,10 @@ internal object ShellToolDefinitions {
             "Shell server name (see shell_list)."
         }
 
-    fun build(ctx: GenerationContext): List<ToolDefinition> {
+    fun build(ctx: GenerationContext): List<ToolDefinition> = buildUnfiltered(ctx)
+        .filter { AgentPermissionPolicy.isShellToolAllowed(it.function.name, ctx.permissionProfile) }
+
+    private fun buildUnfiltered(ctx: GenerationContext): List<ToolDefinition> {
         if (!ctx.shellEnabled) return emptyList()
         val allDeviceNames = shellServerNames(ctx)
         if (allDeviceNames.isEmpty()) return emptyList()
@@ -282,7 +285,10 @@ internal object ShellToolDefinitions {
      * descriptions. Durable-job management and the file_* family stay out of the small window;
      * shell_exec covers their reads and edits through ordinary commands.
      */
-    fun buildMinimal(ctx: GenerationContext): List<ToolDefinition> {
+    fun buildMinimal(ctx: GenerationContext): List<ToolDefinition> = buildMinimalUnfiltered(ctx)
+        .filter { AgentPermissionPolicy.isShellToolAllowed(it.function.name, ctx.permissionProfile) }
+
+    private fun buildMinimalUnfiltered(ctx: GenerationContext): List<ToolDefinition> {
         if (!ctx.shellEnabled) return emptyList()
         val allDeviceNames = shellServerNames(ctx)
         if (allDeviceNames.isEmpty()) return emptyList()

@@ -80,6 +80,12 @@ class AgoraApplication : Application() {
                 )
             }
             startupGate.initialize()
+            startupGate.awaitReadyResource()?.let { container ->
+                startupScope.launch(Dispatchers.IO) {
+                    runCatching { container.orchestrationCoordinator.watchdog.recoverAfterRestart() }
+                        .onFailure { DebugLog.e("AgoraApplication", "Orchestration recovery failed", it) }
+                }
+            }
         }
     }
 

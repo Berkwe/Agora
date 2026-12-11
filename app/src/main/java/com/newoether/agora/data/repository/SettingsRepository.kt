@@ -216,6 +216,7 @@ class SettingsRepository(
     suspend fun getSubagentModelIds(): Set<String> = settingsManager.subagentModelIds.first()
     val shellDevices: StateFlow<List<ShellDeviceConfig>> = publication.hot(settingsManager.shellDevices, emptyList())
     val mcpToolsEnabled: StateFlow<Boolean> = mcpToolsEnabledFlow()
+    val agentPolicies: AgentPolicyRepository = AgentPolicyRepository(this)
     val mcpServers: StateFlow<List<McpServerConfig>> = publication.hot(settingsManager.mcpServers, emptyList())
     val sandboxEnabled: StateFlow<Boolean> = publication.hot(settingsManager.sandboxEnabled, false)
     val sandboxSharedStorageEnabled: StateFlow<Boolean> =

@@ -23,6 +23,7 @@ internal fun automaticMessageApiText(source: MessageSource, text: String): Strin
     MessageSource.Kind.TASK -> element("task_prompt", text)
     MessageSource.Kind.LOOP -> element("loop_prompt", text)
     MessageSource.Kind.SUBAGENT -> element("subagent_result", text)
+    MessageSource.Kind.ORCHESTRATION -> element("agent_channel", text)
     MessageSource.Kind.ASK_USER -> buildString {
         append("<ask_user_answers>\n")
         source.askUser.forEach { item ->

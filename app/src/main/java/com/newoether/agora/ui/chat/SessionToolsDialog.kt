@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Description
@@ -372,6 +373,7 @@ private fun groupIcon(group: SessionToolGroup): ImageVector = when (group) {
     SessionToolGroup.TODO -> Icons.Rounded.Checklist
     SessionToolGroup.PHONE -> PhoneUseIcon
     SessionToolGroup.SUBAGENT -> Icons.Rounded.AccountTree
+    SessionToolGroup.ORCHESTRATION -> Icons.Rounded.Hub
     SessionToolGroup.AUTOMATION -> Icons.Rounded.Repeat
     SessionToolGroup.ASK_USER -> Icons.Rounded.QuestionAnswer
     SessionToolGroup.MCP -> Icons.Rounded.Extension
@@ -390,6 +392,7 @@ private fun groupLabel(group: SessionToolGroup): String = stringResource(
         SessionToolGroup.TODO -> R.string.settings_todo
         SessionToolGroup.PHONE -> R.string.phone_title
         SessionToolGroup.SUBAGENT -> R.string.settings_subagents
+        SessionToolGroup.ORCHESTRATION -> R.string.settings_orchestration
         SessionToolGroup.AUTOMATION -> R.string.settings_automation
         SessionToolGroup.ASK_USER -> R.string.settings_interaction
         SessionToolGroup.MCP -> R.string.mcp_title

@@ -415,12 +415,12 @@ class GenerationManager(
                     effectId = "provider-$pass-$providerRequestIndex",
                 )
                 try {
-                    return providerPassEffects.execute(
+                    return com.newoether.agora.acp.withAcpToolBridge(provider, conversationId, providerConfig, ctx, toolExecutor) { cfg -> providerPassEffects.execute(
                         request = ProviderPassExecutionRequest(
                             proposedIdentity = proposedIdentity,
                             provider = provider,
                             messages = messages,
-                            config = providerConfig,
+                            config = cfg,
                             requestTrace = providerRequestTrace,
                         ),
                         callbacks = ProviderPassExecutionCallbacks(
@@ -451,7 +451,7 @@ class GenerationManager(
                                 )
                             },
                         ),
-                    )
+                    ) }
                 } finally {
                     val requestUsage = output.tokenUsageAccumulator.finishRequest()
                     // A request the provider never answered is not counted as usage.

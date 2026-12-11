@@ -368,8 +368,12 @@ internal fun UserMessageBubble(
                         }
                     }
                     val askUser = message.source?.takeIf { it.kind == MessageSource.Kind.ASK_USER }
+                    val isOrchestrationMail = message.source?.kind == MessageSource.Kind.ORCHESTRATION ||
+                        parseOrchestrationEnvelope(message.text) != null
                     if (subagentResult != null) {
                         SubagentResultSummary(result = subagentResult, textColor = textColor)
+                    } else if (isOrchestrationMail) {
+                        OrchestrationMailSummary(rawText = message.text, textColor = textColor, messageKey = message.id)
                     } else if (askUser != null) {
                         CollapsibleMessageBody(
                             messageKey = message.id,

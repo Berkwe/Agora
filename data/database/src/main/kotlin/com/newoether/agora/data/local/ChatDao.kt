@@ -695,6 +695,21 @@ interface ChatDao :
     @Query("SELECT id FROM messages WHERE id IN (:ids)")
     suspend fun findExistingMessageIds(ids: List<String>): List<String>
 
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE conversationId = :conversationId
+          AND (:beforeSequence IS NULL OR runSequence < :beforeSequence)
+        ORDER BY timestamp DESC, runSequence DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getRecentMessagesForConversation(
+        conversationId: String,
+        beforeSequence: Long? = null,
+        limit: Int = 50,
+    ): List<MessageEntity>
+
 
     @Transaction
     suspend fun replaceConfiguredModelReferences(

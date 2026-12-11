@@ -1,5 +1,7 @@
 package com.newoether.agora.viewmodel
 
+import com.newoether.agora.model.AgentMcpPolicy
+import com.newoether.agora.model.AgentPermissionProfile
 import com.newoether.agora.model.RunEffectIdentity
 
 data class GenerationContext(
@@ -69,5 +71,17 @@ data class GenerationContext(
     val transcriptionAnthropicCacheTtl: String = "1h",
     /** Wall-clock budget for a single tool execution; downgrades a blocking tool from a
      *  permanent generation hang to a recoverable tool error (#49). */
-    val toolTimeoutMs: Long = GenerationDefaults.TOOL_EXECUTION_TIMEOUT_MS
+    val toolTimeoutMs: Long = GenerationDefaults.TOOL_EXECUTION_TIMEOUT_MS,
+    /** Root conversation owning this orchestration organization (defaults to conversationId for root). */
+    val orchestrationRootId: String? = null,
+    val orchestrationDepth: Int = 0,
+    val orchestrationMaxDepth: Int = 3,
+    val orchestrationCanSpawn: Boolean = false,
+    val orchestrationCanInspectPeers: Boolean = false,
+    val orchestrationCanSteerDescendants: Boolean = false,
+    val orchestrationGroupIds: Set<String> = emptySet(),
+    val orchestrationWritablePathPrefixes: List<String> = emptyList(),
+    val permissionProfile: AgentPermissionProfile = AgentPermissionProfile.ASK_ON_WRITE,
+    val thinkingLevelOverride: String? = null,
+    val mcpAccessPolicy: AgentMcpPolicy? = null,
 )

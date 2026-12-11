@@ -33,11 +33,11 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.newoether.agora"
+        applicationId = "com.newoether.agora.acp"
         minSdk = 26
         targetSdk = 36
         versionCode = 37
-        versionName = "2.3.4"
+        versionName = "2.3.4-acp"
 
 
         ndk {
@@ -47,7 +47,7 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++17"
-                arguments += listOf("-DANDROID_STL=c++_shared")
+                arguments += listOf("-DANDROID_STL=c++_shared", "-DGGML_CPU_KLEIDIAI=OFF")
                 targets += listOf("agora_llama", "agora_proot")
             }
         }
@@ -77,7 +77,7 @@ android {
         release {
             signingConfig = releaseSigning
             // R8 shrinks and optimizes release code; keep rules live in proguard-rules.pro.
-            isMinifyEnabled = true
+            isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

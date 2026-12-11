@@ -2,6 +2,8 @@ package com.newoether.agora.mcp
 
 import android.content.Context
 import com.newoether.agora.data.McpServerConfig
+import com.newoether.agora.model.AgentMcpPolicy
+import com.newoether.agora.model.McpPolicyAction
 import com.newoether.agora.data.repository.SettingsRepository
 import com.newoether.agora.tool.ToolExecutionResult
 import com.newoether.agora.tool.ToolImageStore
@@ -136,6 +138,11 @@ class McpRegistry(
     private val pendingBuilds = mutableMapOf<String, McpRuntimeBuildTicket>()
     private val connectionPermits = Semaphore(permits = MAX_CONCURRENT_CONNECTIONS)
     private var nextBuildGeneration = 0L
+    val resourceSubscriptions = McpResourceSubscriptionManager(
+        scope = scope,
+        workDispatcher = workDispatcher,
+        onSystemNotify = { event -> com.newoether.agora.service.McpResourceNotifier.notify(context, event) },
+    )
     private val _snapshots = MutableStateFlow<Map<String, McpServerSnapshot>>(emptyMap())
     val snapshots: StateFlow<Map<String, McpServerSnapshot>> = _snapshots.asStateFlow()
 
@@ -144,6 +151,11 @@ class McpRegistry(
             combine(settings.mcpToolsEnabled, settings.mcpServers) { enabled, servers ->
                 if (enabled) servers else emptyList()
             }.collect(::reconcile)
+        }
+        scope.launch(workDispatcher) {
+            runCatching { settings.agentPolicies.mcpResourceSubscriptions }.getOrNull()?.collect { subs ->
+                resourceSubscriptions.syncSubscriptions(subs)
+            }
         }
     }
 
@@ -167,15 +179,22 @@ class McpRegistry(
      * Enabled server IDs and display names from configuration only, sorted by ID. No runtime
      * status, counts or catalog data, so it changes only when the user edits MCP settings.
      */
-    fun enabledServerNames(): List<Pair<String, String>> =
-        settings.mcpServers.value.filter(McpServerConfig::enabled).sortedBy(McpServerConfig::id)
+    fun enabledServerNames(policy: AgentMcpPolicy? = null): List<Pair<String, String>> =
+        settings.mcpServers.value.filter(McpServerConfig::enabled)
+            .filter { policy == null || policy.isServerDiscoverable(it.id) }
+            .sortedBy(McpServerConfig::id)
             .map { it.id to it.name.ifBlank { "MCP server" } }
 
-    fun listServers(limit: Int = 20, offset: Int = 0): String {
+    fun listServers(limit: Int = 20, offset: Int = 0, policy: AgentMcpPolicy? = null): String {
+        if (policy != null && !policy.enabled) return listMcpServers(emptyList(), limit, offset)
         val servers = synchronized(lock) {
             val configs = settings.mcpServers.value.associateBy(McpServerConfig::id)
-            val counts = enabledToolsLocked(configs).groupingBy(McpToolDescriptor::serverId).eachCount()
-            configs.values.filter(McpServerConfig::enabled).sortedBy(McpServerConfig::id).map { config ->
+            val counts = enabledToolsLocked(configs)
+                .filter { policy == null || policy.isToolDiscoverable(it.serverId, it.remote.name, it.publicName) }
+                .groupingBy(McpToolDescriptor::serverId).eachCount()
+            configs.values.filter(McpServerConfig::enabled)
+                .filter { policy == null || policy.isServerDiscoverable(it.id) }
+                .sortedBy(McpServerConfig::id).map { config ->
                 buildJsonObject {
                     put("server_id", config.id)
                     put("server_name", config.name.ifBlank { "MCP server" })
@@ -192,10 +211,17 @@ class McpRegistry(
         serverId: String? = null,
         limit: Int = 5,
         offset: Int = 0,
+        policy: AgentMcpPolicy? = null,
     ): ToolExecutionResult {
+        if (policy != null && !policy.enabled) {
+            return ToolExecutionResult("MCP access is disabled for this agent.", isError = true)
+        }
         val tools = synchronized(lock) {
             val configs = settings.mcpServers.value.associateBy(McpServerConfig::id)
             if (serverId != null) {
+                if (policy != null && !policy.isServerDiscoverable(serverId)) {
+                    return scopeError("invalid_server")
+                }
                 val config = configs[serverId]?.takeIf(McpServerConfig::enabled)
                     ?: return scopeError("invalid_server")
                 val status = currentStatusLocked(config)
@@ -203,7 +229,9 @@ class McpRegistry(
                     return scopeError("server_unavailable", status)
                 }
             }
-            enabledToolsLocked(configs)
+            enabledToolsLocked(configs).filter {
+                policy == null || policy.isToolDiscoverable(it.serverId, it.remote.name, it.publicName)
+            }
         }
         return ToolExecutionResult(searchMcpTools(tools, query, serverId, limit, offset))
     }
@@ -256,7 +284,15 @@ class McpRegistry(
         }
     }
 
-    suspend fun execute(publicName: String, arguments: String): ToolExecutionResult {
+    suspend fun execute(
+        publicName: String,
+        arguments: String,
+        policy: AgentMcpPolicy? = null,
+        confirmAsk: (suspend (serverName: String, toolName: String, arguments: String) -> Boolean)? = null,
+    ): ToolExecutionResult {
+        if (policy != null && !policy.enabled) {
+            return ToolExecutionResult("MCP access is disabled for this agent.", isError = true)
+        }
         val args = runCatching { json.parseToJsonElement(arguments).asObjectOrNull() }
             .getOrNull()
             ?: return ToolExecutionResult(
@@ -280,6 +316,24 @@ class McpRegistry(
             isError = true,
         )
         val (descriptor, runtime) = target
+        if (policy != null) {
+            when (policy.resolveToolAction(descriptor.serverId, descriptor.remote.name, descriptor.publicName)) {
+                McpPolicyAction.DENY -> return ToolExecutionResult(
+                    "Permission denied: MCP tool '${descriptor.publicName}' is blocked by agent MCP policy.",
+                    isError = true,
+                )
+                McpPolicyAction.ASK -> {
+                    val approved = confirmAsk?.invoke(descriptor.serverName, descriptor.remote.name, arguments) ?: false
+                    if (!approved) {
+                        return ToolExecutionResult(
+                            "MCP tool '${descriptor.publicName}' was denied by user confirmation.",
+                            isError = true,
+                        )
+                    }
+                }
+                McpPolicyAction.ALLOW -> Unit
+            }
+        }
 
         return try {
             val payload = runtime.client.callTool(descriptor.remote.name, args)
@@ -372,7 +426,7 @@ class McpRegistry(
                 }
             }
         }
-        runtimesToClose.forEach(Runtime::close)
+        runtimesToClose.forEach { resourceSubscriptions.detachServer(it.config.id); it.close() }
         configs.filter { it.enabled && it.url.isNotBlank() }.forEach { config ->
             rebuildRuntime(config, McpRuntimeRefreshReason.RECONCILE)
         }
@@ -450,6 +504,7 @@ class McpRegistry(
             }
         }
         if (installed) {
+            resourceSubscriptions.attachServer(config.id, config.name.ifBlank { "MCP server" }, runtime.client)
             connectionJob.start()
         } else {
             runtime.close()

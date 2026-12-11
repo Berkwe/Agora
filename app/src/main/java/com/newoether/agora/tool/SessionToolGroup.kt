@@ -23,6 +23,7 @@ internal enum class SessionToolGroup(val id: String, val linked: Boolean = false
     TODO("todo"),
     PHONE("phone"),
     SUBAGENT("subagent"),
+    ORCHESTRATION("orchestration"),
     AUTOMATION("automation"),
     ASK_USER("ask_user"),
     MCP("mcp"),
@@ -50,6 +51,8 @@ internal enum class SessionToolGroup(val id: String, val linked: Boolean = false
             is TodoToolProvider -> TODO
             is PhoneToolProvider -> PHONE
             is SubagentToolProvider -> SUBAGENT
+            is OrchestrationToolProvider -> ORCHESTRATION
+            is OrchestrationTaskToolProvider -> ORCHESTRATION
             is AutomationToolProvider -> AUTOMATION
             is AskUserToolProvider -> ASK_USER
             is McpToolProvider -> MCP
@@ -71,6 +74,7 @@ internal fun SessionToolGroup.featureEnabled(
     SessionToolGroup.TODO -> context.todoEnabled
     SessionToolGroup.PHONE -> context.phoneEnabled
     SessionToolGroup.SUBAGENT -> context.subagentToolsEnabled
+    SessionToolGroup.ORCHESTRATION -> context.orchestrationRootId != null || context.subagentToolsEnabled
     SessionToolGroup.AUTOMATION -> context.automationToolsEnabled
     SessionToolGroup.ASK_USER -> context.askUserEnabled
     SessionToolGroup.MCP -> context.mcpToolsEnabled

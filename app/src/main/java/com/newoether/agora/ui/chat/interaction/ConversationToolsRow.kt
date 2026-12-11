@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -71,24 +72,31 @@ internal fun BoxScope.ChatConversationToolsOverlay(
     val subagents = family.forSelection(conversationId)
     val scope = rememberCoroutineScope()
     ChatUserInteractionBarHost(viewModel, conversationId, autoWrapCodeBlocks) { waiting, revealKey, expanded, expansion, interaction ->
-        ConversationToolsRow(
-            conversationId = conversationId,
-            items = todo.second.takeIf { todo.first == conversationId }.orEmpty(),
-            agents = subagents?.agents.orEmpty(),
-            familyId = subagents?.familyId,
-            subagentCapsuleDisplayMode = capsuleDisplayMode,
-            hasInteraction = waiting,
-            contentReady = conversationId == null || loaded == conversationId &&
-                todo.first == conversationId && subagents != null,
-            interactionRevealKey = revealKey,
-            interactionExpanded = expanded,
-            interactionExpansion = expansion,
-            interaction = interaction,
-            onSelect = { id -> scope.launch { viewModel.selectConversation(id) } },
-            onHeightChanged = onHeightChanged,
-            onMessageInsetChanged = onMessageInsetChanged,
+        Column(
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomBarHeight),
-        )
+        ) {
+            ConversationOrchestrationCapsuleStrip(
+                conversationId = conversationId,
+                onSelectConversation = { id -> scope.launch { viewModel.selectConversation(id) } },
+            )
+            ConversationToolsRow(
+                conversationId = conversationId,
+                items = todo.second.takeIf { todo.first == conversationId }.orEmpty(),
+                agents = subagents?.agents.orEmpty(),
+                familyId = subagents?.familyId,
+                subagentCapsuleDisplayMode = capsuleDisplayMode,
+                hasInteraction = waiting,
+                contentReady = conversationId == null || loaded == conversationId &&
+                    todo.first == conversationId && subagents != null,
+                interactionRevealKey = revealKey,
+                interactionExpanded = expanded,
+                interactionExpansion = expansion,
+                interaction = interaction,
+                onSelect = { id -> scope.launch { viewModel.selectConversation(id) } },
+                onHeightChanged = onHeightChanged,
+                onMessageInsetChanged = onMessageInsetChanged,
+            )
+        }
     }
 }
 

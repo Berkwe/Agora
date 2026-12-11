@@ -66,6 +66,88 @@ internal class McpProtocolClient(
     private var initialized = false
     private var initializedGeneration: Long? = null
 
+    @Volatile
+    var onResourceUpdated: ((uri: String) -> Unit)? = null
+
+    @Volatile
+    var onSessionRefreshed: (() -> Unit)? = null
+
+    init {
+        transport.onNotification = { method, params ->
+            if (method == "notifications/resources/updated") {
+                val uri = (params?.get("uri") as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+                if (uri != null) onResourceUpdated?.invoke(uri)
+            }
+        }
+        transport.onSessionExpiredAsync = {
+            initialized = false
+            initializedGeneration = null
+            onSessionRefreshed?.invoke()
+        }
+    }
+
+    fun startNotificationStream() {
+        transport.startNotificationStream()
+    }
+
+    suspend fun listResources(): List<McpResourceDescriptor> = mutex.withLock {
+        retryAfterSessionExpiry {
+            ensureInitializedLocked()
+            val result = requestLocked("resources/list", buildJsonObject {})
+            val items = result["resources"] as? JsonArray ?: return@retryAfterSessionExpiry emptyList()
+            items.mapNotNull { element ->
+                val obj = element.asObjectOrNull() ?: return@mapNotNull null
+                val uri = (obj["uri"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+                    ?: return@mapNotNull null
+                McpResourceDescriptor(
+                    uri = uri,
+                    name = (obj["name"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                    description = (obj["description"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                    mimeType = (obj["mimeType"] as? JsonPrimitive)?.contentOrNull,
+                )
+            }
+        }
+    }
+
+    suspend fun readResource(uri: String): McpResourceContent = mutex.withLock {
+        retryAfterSessionExpiry {
+            ensureInitializedLocked()
+            val result = requestLocked(
+                method = "resources/read",
+                params = buildJsonObject { put("uri", uri) },
+            )
+            val contents = result["contents"] as? JsonArray
+            val first = contents?.firstOrNull()?.asObjectOrNull()
+            McpResourceContent(
+                uri = (first?.get("uri") as? JsonPrimitive)?.contentOrNull ?: uri,
+                mimeType = (first?.get("mimeType") as? JsonPrimitive)?.contentOrNull,
+                text = (first?.get("text") as? JsonPrimitive)?.contentOrNull,
+                blobBase64 = (first?.get("blob") as? JsonPrimitive)?.contentOrNull,
+            )
+        }
+    }
+
+    suspend fun subscribeResource(uri: String) = mutex.withLock {
+        retryAfterSessionExpiry {
+            ensureInitializedLocked()
+            requestLocked(
+                method = "resources/subscribe",
+                params = buildJsonObject { put("uri", uri) },
+            )
+            transport.startNotificationStream()
+        }
+    }
+
+    suspend fun unsubscribeResource(uri: String) = mutex.withLock {
+        retryAfterSessionExpiry {
+            ensureInitializedLocked()
+            requestLocked(
+                method = "resources/unsubscribe",
+                params = buildJsonObject { put("uri", uri) },
+            )
+        }
+    }
+
     suspend fun listTools(): List<McpRemoteTool> = mutex.withLock {
         retryAfterSessionExpiry {
             ensureInitializedLocked()
@@ -124,6 +206,7 @@ internal class McpProtocolClient(
             initialized = false
             initializedGeneration = null
             transport.resetSession()
+            onSessionRefreshed?.invoke()
             throw error
         }
     }
@@ -215,11 +298,17 @@ internal class McpProtocolClient(
 
     private suspend fun <T> retryAfterSessionExpiry(block: suspend () -> T): T {
         var expiry: McpSessionExpiredException? = null
+        var refreshed = false
         repeat(2) { attempt ->
             try {
-                return block()
+                val result = block()
+                if (refreshed) {
+                    onSessionRefreshed?.invoke()
+                }
+                return result
             } catch (error: McpSessionExpiredException) {
                 expiry = error
+                refreshed = true
                 initialized = false
                 initializedGeneration = null
                 transport.resetSession()

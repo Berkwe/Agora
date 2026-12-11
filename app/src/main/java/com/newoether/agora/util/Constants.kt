@@ -75,6 +75,7 @@ object Constants {
     const val PROVIDER_LOCAL = ModelConstants.PROVIDER_LOCAL
     const val PROVIDER_OPENAI = ModelConstants.PROVIDER_OPENAI
     const val PROVIDER_OLLAMA = ModelConstants.PROVIDER_OLLAMA
+    const val PROVIDER_ANTIGRAVITY_ACP = ModelConstants.PROVIDER_ANTIGRAVITY_ACP
     const val PROVIDER_GOOGLE = ModelConstants.PROVIDER_GOOGLE
     const val PROVIDER_ANTHROPIC = ModelConstants.PROVIDER_ANTHROPIC
     const val PROVIDER_DEEPSEEK = ModelConstants.PROVIDER_DEEPSEEK

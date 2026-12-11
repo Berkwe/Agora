@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Agora</string>
+    <string name="app_name">Agora ACP</string>
     <string name="agora_responded">Agora responded</string>
 
     <!-- Chat Bottom Bar -->
@@ -659,7 +659,8 @@
     <string name="shell_confirm_setting_desc">Ask before the assistant runs commands or writes files, including on the local Linux sandbox</string>
     <string name="shell_confirm_detail_truncated">Preview truncated; the full content will be written.</string>
     <string name="shell_confirm_notification_channel">Command approval</string>
-    <string name="shell_confirm_notification_desc">Asks you to allow or deny a remote command while Agora is in the background</string>
+    <string name="shell_confirm_notification_desc">Asks you to allow or deny a remote command while Agora is in the background</string>
+
     <string name="ask_user_title">The assistant is asking</string>
     <string name="ask_user_send">Send</string>
     <string name="ask_user_next">Next</string>
@@ -701,7 +702,8 @@
     <string name="context_compact_select_available_model">Select an available model</string>
     <string name="context_compact_prompt_empty">Prompt cannot be empty</string>
     <string name="context_compact_retain_invalid">Enter a valid retained message count</string>
-    <string name="context_usage_messages">~%1$s / %2$s tokens</string>
+    <string name="context_usage_messages">~%1$s / %2$s tokens</string>
+
     <string name="context_part_system">System prompt</string>
     <string name="context_part_tools">Tools</string>
     <string name="context_part_messages">Messages</string>
@@ -963,4 +965,43 @@
     <string name="session_tools_off_empty">No tools available</string>
     <string name="session_tools_off_low_context">Not sent in Low Context Mode</string>
     <string name="session_tools_failed">Could not read the tool list</string>
+
+    <!-- Multi-Agent Orchestration -->
+    <string name="settings_orchestration">Orchestration</string>
+    <string name="settings_orchestration_desc">Multi-agent groups, task DAG, resource locks, and E-Stop controls</string>
+    <string name="orchestration_enable">Enable multi-agent orchestration</string>
+    <string name="orchestration_enable_desc">Allow agents to form dynamic groups, exchange durable peer mail, coordinate via shared task DAGs, and sleep on events.</string>
+    <string name="orchestration_limits_title">Hierarchy &amp; Budgets</string>
+    <string name="orchestration_max_depth">Maximum hierarchy depth</string>
+    <string name="orchestration_max_depth_desc">Maximum nested delegation levels from root to leaf agents.</string>
+    <string name="orchestration_default_lease">Default task lease (seconds)</string>
+    <string name="orchestration_default_lease_desc">Lease TTL before an unresponsive agent\'s task is automatically reclaimed.</string>
+    <string name="orchestration_default_max_turns">Default organization turn budget</string>
+    <string name="orchestration_default_max_turns_desc">Maximum turns per organization before budget enforcement pauses workers.</string>
+    <string name="orchestration_safety_title">Safety &amp; Introspection</string>
+    <string name="orchestration_include_thoughts">Include reasoning in introspection by default</string>
+    <string name="orchestration_include_thoughts_desc">When off, live inspection returns status, tool calls, and redacted output summaries unless reasoning is explicitly requested.</string>
+    <string name="orchestration_auto_recover">Auto-recover organizations on restart</string>
+    <string name="orchestration_auto_recover_desc">Reclaim expired leases and resume durable mailboxes automatically after app restarts (never restarts E-Stopped orgs).</string>
+    <string name="orchestration_guarantees_title">Runtime Guarantees</string>
+    <string name="orchestration_guarantees_desc">Strict downward privilege monotonicity, atomic lease generation fencing, secret redaction, and per-session 192-bit MCP Bearer isolation are always enforced.</string>
+    <string name="orchestration_estopped_badge">E-STOP</string>
+    <string name="orchestration_estopped_short">Halted · Epoch %1$d</string>
+    <string name="orchestration_estop">E-Stop</string>
+    <string name="orchestration_resume">Resume</string>
+    <string name="orchestration_group_label">Group</string>
+    <string name="orchestration_groups_short">groups</string>
+    <string name="orchestration_tasks_short">tasks</string>
+    <string name="orchestration_locks_short">locks</string>
+    <string name="orchestration_agents_short">agents</string>
+    <string name="orchestration_sleeping">Sleeping</string>
+    <string name="orchestration_tab_groups">Groups</string>
+    <string name="orchestration_tab_tasks">Tasks</string>
+    <string name="orchestration_tab_activity">Locks &amp; Feed</string>
+    <string name="orchestration_ungrouped_agents">Direct Agents</string>
+    <string name="orchestration_no_tasks">No shared DAG tasks yet.</string>
+    <string name="orchestration_locks_title">Active Resource Locks</string>
+    <string name="orchestration_artifacts_title">Blackboard Artifacts</string>
+    <string name="orchestration_mail_title">Recent Peer Mail</string>
+    <string name="orchestration_no_activity">No active resource locks, artifacts, or peer mail yet.</string>
 </resources>

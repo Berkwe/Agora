@@ -25,6 +25,7 @@ internal object CustomProviderNamePolicy {
         Constants.PROVIDER_QWEN,
         Constants.PROVIDER_GROQ,
         Constants.PROVIDER_OLLAMA,
+        Constants.PROVIDER_ANTIGRAVITY_ACP,
         Constants.PROVIDER_OPEN_ROUTER,
         Constants.PROVIDER_OPENCODE_GO,
         Constants.PROVIDER_LOCAL,

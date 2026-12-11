@@ -386,15 +386,30 @@ class GenerationRequestBuilder(
                 shellDevices = context.shellDevices.toList(),
             ),
         )
+        val effectiveSubagentMcp = if (isSubagent) settings.agentPolicies.effectiveSubagentMcpPolicy() else context.mcpAccessPolicy
+        val effectivePermission = if (isSubagent) settings.agentPolicies.effectiveSubagentPermissionProfile() else context.permissionProfile
+        val subagentThinking = if (isSubagent && effectiveSettings.thinkingLevel == null) {
+            settings.agentPolicies.subagentThinkingLevel.value
+        } else null
+        val adjustedConfig = if (subagentThinking != null) {
+            ordinaryConfig.copy(
+                thinkingEnabled = !subagentThinking.equals("off", ignoreCase = true),
+                thinkingLevel = subagentThinking,
+            )
+        } else ordinaryConfig
         return GenerationAdmissionSnapshot(
             conversationId = conversationId,
             runId = runId,
             selectedModelId = selectedModelId,
-            config = ordinaryConfig,
+            config = adjustedConfig,
             context = context.copy(
                 automationCaller = automationCaller,
                 subagentToolsEnabled = context.subagentToolsEnabled && !isSubagent,
                 accessPastConversations = context.accessPastConversations && !isSubagent,
+                mcpToolsEnabled = if (isSubagent) (context.mcpToolsEnabled && effectiveSubagentMcp?.enabled == true) else context.mcpToolsEnabled,
+                mcpAccessPolicy = effectiveSubagentMcp,
+                permissionProfile = effectivePermission,
+                thinkingLevelOverride = subagentThinking,
                 webSearchApiKeys = context.webSearchApiKeys.toMap(),
                 shellDevices = context.shellDevices.toList(),
             ),
@@ -608,6 +623,8 @@ class GenerationRequestBuilder(
             imageGenSize = settings.imageGenSize.value,
             automationToolsEnabled = settings.automationToolsEnabled.value,
             mcpToolsEnabled = settings.mcpToolsEnabled.value,
+            permissionProfile = settings.agentPolicies.agentPermissionProfile.value,
+            mcpAccessPolicy = settings.agentPolicies.effectiveMainMcpPolicy(),
             shellEnabled = effectiveSettings.shellEnabled ?: settings.shellEnabled.value,
             disabledToolGroups = effectiveSettings.disabledToolGroups.orEmpty(),
             shellDevices = settings.shellDevices.value,

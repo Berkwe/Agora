@@ -9,6 +9,7 @@ object ModelConstants {
 
     const val PROVIDER_LOCAL = "Local"
     const val PROVIDER_OLLAMA = "Ollama"
+    const val PROVIDER_ANTIGRAVITY_ACP = "Antigravity (ACP)"
     const val PROVIDER_OPEN_ROUTER = "Open Router"
     const val PROVIDER_OPENCODE_GO = "OpenCode Go"
     const val PROVIDER_OPENAI = "OpenAI"

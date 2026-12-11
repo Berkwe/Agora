@@ -19,11 +19,15 @@ class SubagentToolProvider(private val manager: SubagentManager) : ToolProvider 
             " Recommended model ID: ${Json.encodeToString(it)} (hint only; model_id is still required and may select any available ID)."
         }.orEmpty()
         return listOfNotNull(
-            definition("agent_spawn", "Start an isolated subagent asynchronously. It receives only task, never this conversation's history. Available model IDs: ${Json.encodeToString(models)}$recommendation", mapOf(
+            definition("agent_spawn", "Start an isolated subagent asynchronously with optional model, thinking level, permission profile, tool groups, and MCP policy overrides. Available model IDs: ${Json.encodeToString(models)}$recommendation", mapOf(
                 "name" to ToolProperty("string", "Short subagent name."),
                 "model_id" to ToolProperty("string", "One exact available model ID; required even when a recommendation is present."),
                 "task" to ToolProperty("string", "Complete task and all necessary context."),
-            ), listOf("name", "model_id", "task")),
+            ) + AgentPolicyArgParser.controlProperties, listOf("name", "model_id", "task")),
+            definition("agent_configure", "Update an existing subagent's model, thinking level, permission profile, disabled tool groups, or MCP policies (bounded by parent ceiling).", mapOf(
+                "agent_id" to ToolProperty("string", "Subagent conversation ID."),
+                "model_id" to ToolProperty("string", "Optional new allowed model ID."),
+            ) + AgentPolicyArgParser.controlProperties, listOf("agent_id")),
             definition("agent_send_message", "Queue a follow-up for an idle or busy subagent belonging to this conversation. Returns a queued item receipt; does not interrupt its active Provider or tool pass.", mapOf(
                 "agent_id" to ToolProperty("string", "Subagent conversation ID."),
                 "message" to ToolProperty("string", "Complete follow-up instruction."),
@@ -59,8 +63,9 @@ class SubagentToolProvider(private val manager: SubagentManager) : ToolProvider 
                 require(modelId in ctx.subagentModelIds.orEmpty()) {
                     "model_id must be an available model ID from this request"
                 }
+                val override = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false)
                 buildJsonObject {
-                    put("agent_id", manager.spawn(string("name"), modelId, string("task"), ctx))
+                    put("agent_id", manager.spawn(string("name"), modelId, string("task"), ctx, override))
                     put("status", "started")
                 }.toString()
             }
@@ -92,6 +97,19 @@ class SubagentToolProvider(private val manager: SubagentManager) : ToolProvider 
                     }
                 }.toString()
             }
+            "agent_configure" -> {
+                val id = string("agent_id")
+                val override = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false)
+                val applied = manager.configure(id, override, ctx)
+                buildJsonObject {
+                    put("agent_id", id)
+                    put("configured", true)
+                    applied.modelId?.let { put("model_id", it) }
+                    applied.thinkingLevel?.let { put("thinking_level", it) }
+                    applied.permissionProfile?.let { put("permission_profile", it.wireValue) }
+                    applied.mcpAccessPolicy?.let { put("mcp_enabled", it.enabled) }
+                }.toString()
+            }
             "agent_list" -> Json.encodeToString(manager.list(ctx))
             "agent_stop" -> {
                 manager.stop(string("agent_id"), ctx)
@@ -116,6 +134,6 @@ class SubagentToolProvider(private val manager: SubagentManager) : ToolProvider 
         parameters = ToolParameters(properties = properties, required = required)))
 
     private companion object {
-        val NAMES = setOf("agent_spawn", "agent_send_message", "agent_wait", "agent_list", "agent_stop", "agent_delete")
+        val NAMES = setOf("agent_spawn", "agent_configure", "agent_send_message", "agent_wait", "agent_list", "agent_stop", "agent_delete")
     }
 }
