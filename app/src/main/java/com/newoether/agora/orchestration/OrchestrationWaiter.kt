@@ -26,7 +26,8 @@ class OrchestrationWaiter(
         val targetType: String,
         val targetId: String,
         val status: String,
-        val waitReason: String?,
+        val targetSucceeded: Boolean?,
+        val waitReason: String,
         val elapsedMs: Long,
     )
 
@@ -75,7 +76,8 @@ class OrchestrationWaiter(
             targetType = "agent",
             targetId = agentId,
             status = lastState,
-            waitReason = if (finished) null else "agent_still_running",
+            targetSucceeded = if (!finished) null else lastState !in setOf(OrchAgentLifecycleState.FAILED.name, OrchAgentLifecycleState.ESTOPPED.name),
+            waitReason = if (finished) "condition_met" else "agent_still_running",
             elapsedMs = elapsed,
         )
     }
@@ -105,7 +107,8 @@ class OrchestrationWaiter(
             targetType = "task",
             targetId = taskId,
             status = lastStatus,
-            waitReason = if (finished) null else "task_not_terminal ($lastStatus)",
+            targetSucceeded = if (!finished) null else lastStatus == OrchTaskStatus.COMPLETED.name,
+            waitReason = if (finished) "condition_met" else "task_not_terminal ($lastStatus)",
             elapsedMs = elapsed,
         )
     }
@@ -135,7 +138,8 @@ class OrchestrationWaiter(
             targetType = "message",
             targetId = messageId,
             status = lastState,
-            waitReason = if (finished) null else "message_not_acked ($lastState)",
+            targetSucceeded = if (!finished) null else lastState == OrchMessageDeliveryState.ACKED.name,
+            waitReason = if (finished) "condition_met" else "message_not_acked ($lastState)",
             elapsedMs = elapsed,
         )
     }

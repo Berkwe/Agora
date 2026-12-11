@@ -107,6 +107,9 @@ class SubagentToolProvider(private val manager: SubagentManager) : ToolProvider 
                     applied.modelId?.let { put("model_id", it) }
                     applied.thinkingLevel?.let { put("thinking_level", it) }
                     applied.permissionProfile?.let { put("permission_profile", it.wireValue) }
+                    applied.disabledToolGroups?.let { groups ->
+                        putJsonArray("disabled_tool_groups") { groups.sorted().forEach { add(JsonPrimitive(it)) } }
+                    }
                     applied.mcpAccessPolicy?.let { put("mcp_enabled", it.enabled) }
                 }.toString()
             }

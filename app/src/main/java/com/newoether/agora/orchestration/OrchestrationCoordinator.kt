@@ -34,6 +34,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * First-class multi-agent orchestration coordinator layered directly over Agora's native
@@ -62,6 +64,13 @@ class OrchestrationCoordinator(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val activeJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
+    private val turnGenerations = ConcurrentHashMap<String, AtomicLong>()
+
+    private fun nextTurnGeneration(agentId: String): Long =
+        turnGenerations.computeIfAbsent(agentId) { AtomicLong(0L) }.incrementAndGet()
+
+    private fun isCurrentTurnGeneration(agentId: String, gen: Long): Boolean =
+        turnGenerations[agentId]?.get() == gen
     val agentControlStore = AgentControlConfigStore()
     val waitGraph = WaitGraphGuard()
 
@@ -284,6 +293,9 @@ class OrchestrationCoordinator(
         val groupId: String,
         val deleted: Boolean,
         val deletedAgentIds: List<String>,
+        val deletedTasks: Int = 0,
+        val deletedArtifacts: Int = 0,
+        val deletedSubscriptions: Int = 0,
     )
 
     suspend fun deleteGroup(
@@ -291,6 +303,7 @@ class OrchestrationCoordinator(
         callerAgentId: String,
         groupId: String,
         deleteAgents: Boolean = false,
+        purge: Boolean = deleteAgents,
     ): DeletedGroupResult {
         val caller = checkNotNull(orchDao.getAgent(callerAgentId)) { "Unknown caller agent '$callerAgentId'" }
         val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
@@ -320,7 +333,27 @@ class OrchestrationCoordinator(
                 }
             }
         }
-        return DeletedGroupResult(groupId = groupId, deleted = deleted, deletedAgentIds = deletedAgents)
+        var deletedTasks = 0
+        var deletedArtifacts = 0
+        var deletedSubs = 0
+        if (purge) {
+            deletedTasks += taskDao.deleteTasksByGroup(rootConversationId, groupId)
+            deletedArtifacts += taskDao.deleteArtifactsByGroup(rootConversationId, groupId)
+            deletedSubs += taskDao.deleteSubscriptionsByGroup(rootConversationId, groupId)
+            if (deletedAgents.isNotEmpty()) {
+                deletedTasks += taskDao.deleteTasksByAgents(rootConversationId, deletedAgents)
+                deletedArtifacts += taskDao.deleteArtifactsByAuthors(rootConversationId, deletedAgents)
+                deletedSubs += taskDao.deleteSubscriptionsByAgents(rootConversationId, deletedAgents)
+            }
+        }
+        return DeletedGroupResult(
+            groupId = groupId,
+            deleted = deleted,
+            deletedAgentIds = deletedAgents,
+            deletedTasks = deletedTasks,
+            deletedArtifacts = deletedArtifacts,
+            deletedSubscriptions = deletedSubs,
+        )
     }
 
     // ── Dynamic Groups ──────────────────────────────────────────────────────────────────────
@@ -595,6 +628,8 @@ class OrchestrationCoordinator(
         val agent = orchDao.getAgent(agentId) ?: return false
         val org = orchDao.getOrg(agent.rootConversationId) ?: return false
         if (org.estopped || org.estopEpoch != expectedEstopEpoch) return false
+        if (agent.lifecycleState == OrchAgentLifecycleState.ESTOPPED.name) return false
+        val turnGen = nextTurnGeneration(agentId)
         val now = clock()
         orchDao.transitionAgentStateCas(
             agentId = agentId,
@@ -602,6 +637,8 @@ class OrchestrationCoordinator(
                 OrchAgentLifecycleState.SLEEPING.name,
                 OrchAgentLifecycleState.IDLE.name,
                 OrchAgentLifecycleState.COMPLETED.name,
+                OrchAgentLifecycleState.STOPPED.name,
+                OrchAgentLifecycleState.FAILED.name,
             ),
             nextState = OrchAgentLifecycleState.RUNNING.name,
             sleepReason = null,
@@ -617,18 +654,19 @@ class OrchestrationCoordinator(
             return succeeded
         } finally {
             withContext(NonCancellable) {
-                val finishNow = clock()
-                val current = orchDao.getAgent(agentId)
-                // Always transition back to IDLE after a wake turn unless agent deliberately entered SLEEPING/ESTOPPED/STOPPED/FAILED.
-                if (current != null && current.lifecycleState == OrchAgentLifecycleState.RUNNING.name) {
-                    val nextState = if (succeeded || current.depth == 0) {
-                        OrchAgentLifecycleState.IDLE.name
-                    } else {
-                        OrchAgentLifecycleState.FAILED.name
+                if (isCurrentTurnGeneration(agentId, turnGen)) {
+                    val finishNow = clock()
+                    val current = orchDao.getAgent(agentId)
+                    if (current != null && current.lifecycleState == OrchAgentLifecycleState.RUNNING.name) {
+                        val nextState = if (succeeded || current.depth == 0) {
+                            OrchAgentLifecycleState.IDLE.name
+                        } else {
+                            OrchAgentLifecycleState.FAILED.name
+                        }
+                        orchDao.setAgentState(agentId, nextState, null, finishNow)
                     }
-                    orchDao.setAgentState(agentId, nextState, null, finishNow)
+                    resourceLocks.releaseAllForAgent(agentId)
                 }
-                resourceLocks.releaseAllForAgent(agentId)
             }
         }
     }
@@ -662,6 +700,7 @@ class OrchestrationCoordinator(
         estopEpoch: Long,
     ) {
         val execEngine = checkNotNull(engine)
+        val turnGen = nextTurnGeneration(childChat.id)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var finalState = OrchAgentLifecycleState.COMPLETED
             var failureText: String? = null
@@ -703,13 +742,16 @@ class OrchestrationCoordinator(
                 withContext(NonCancellable) {
                     val now = clock()
                     val current = orchDao.getAgent(childChat.id)
-                    // Preserve SLEEPING if the agent deliberately subscribed and entered sleep during its turn.
-                    if (current?.lifecycleState != OrchAgentLifecycleState.SLEEPING.name &&
+                    // Only commit terminal state if no newer preempting/steered turn has superseded this one.
+                    if (isCurrentTurnGeneration(childChat.id, turnGen) &&
+                        current?.lifecycleState != OrchAgentLifecycleState.SLEEPING.name &&
                         current?.lifecycleState != OrchAgentLifecycleState.ESTOPPED.name
                     ) {
                         orchDao.setAgentState(childChat.id, finalState.name, failureText, now)
                     }
-                    resourceLocks.releaseAllForAgent(childChat.id)
+                    if (isCurrentTurnGeneration(childChat.id, turnGen)) {
+                        resourceLocks.releaseAllForAgent(childChat.id)
+                    }
                     eventBus.publish(
                         rootConversationId = childAgent.rootConversationId,
                         eventType = OrchEventType.AGENT_TERMINAL,

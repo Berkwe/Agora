@@ -112,6 +112,7 @@ class OrchestrationToolProvider(
                     mapOf(
                         "group_id" to ToolProperty("string", "Group ID to delete."),
                         "delete_agents" to ToolProperty("boolean", "Also stop and delete non-root agents in this group (default false)."),
+                        "purge" to ToolProperty("boolean", "Also purge tasks, artifacts, and subscriptions belonging to this group/deleted agents (defaults to delete_agents)."),
                     ),
                     required = listOf("group_id"),
                 ),
@@ -333,6 +334,9 @@ class OrchestrationToolProvider(
             applied.modelId?.let { put("model_id", it) }
             applied.thinkingLevel?.let { put("thinking_level", it) }
             applied.permissionProfile?.let { put("permission_profile", it.wireValue) }
+            applied.disabledToolGroups?.let { groups ->
+                put("disabled_tool_groups", buildJsonArray { groups.sorted().forEach { add(JsonPrimitive(it)) } })
+            }
             applied.mcpAccessPolicy?.let { put("mcp_enabled", it.enabled) }
         }.toString()
     }
@@ -362,12 +366,19 @@ class OrchestrationToolProvider(
                     })
                 }
             })
+            val agentsById = agents.associateBy { it.conversationId }
             put("groups", buildJsonArray {
                 groups.forEach { g ->
+                    val memberIds = coordinator.orchDao.listGroupMemberIds(g.id)
+                    val nonRootMembers = memberIds.mapNotNull { agentsById[it] }.filter { it.depth > 0 }
+                    val groupEstopped = nonRootMembers.isNotEmpty() &&
+                        nonRootMembers.all { it.lifecycleState == "ESTOPPED" }
                     add(buildJsonObject {
                         put("group_id", g.id)
                         put("name", g.name)
                         put("lead_agent_id", g.leadAgentId ?: "")
+                        put("estopped", groupEstopped)
+                        put("member_ids", buildJsonArray { memberIds.forEach { add(JsonPrimitive(it)) } })
                     })
                 }
             })
@@ -403,16 +414,21 @@ class OrchestrationToolProvider(
     }
 
     private suspend fun handleGroupDelete(rootId: String, callerId: String, args: JsonObject): String {
+        val deleteAgents = optBool(args, "delete_agents") ?: false
         val res = coordinator.deleteGroup(
             rootConversationId = rootId,
             callerAgentId = callerId,
             groupId = reqStr(args, "group_id"),
-            deleteAgents = optBool(args, "delete_agents") ?: false,
+            deleteAgents = deleteAgents,
+            purge = optBool(args, "purge") ?: deleteAgents,
         )
         return buildJsonObject {
             put("group_id", res.groupId)
             put("deleted", res.deleted)
             put("deleted_agent_ids", buildJsonArray { res.deletedAgentIds.forEach { add(JsonPrimitive(it)) } })
+            put("deleted_tasks", res.deletedTasks)
+            put("deleted_artifacts", res.deletedArtifacts)
+            put("deleted_subscriptions", res.deletedSubscriptions)
         }.toString()
     }
 
@@ -430,7 +446,8 @@ class OrchestrationToolProvider(
             put("target_type", res.targetType)
             put("target_id", res.targetId)
             put("status", res.status)
-            res.waitReason?.let { put("wait_reason", it) }
+            res.targetSucceeded?.let { put("target_succeeded", it) }
+            put("wait_reason", res.waitReason)
             put("elapsed_ms", res.elapsedMs)
         }.toString()
     }

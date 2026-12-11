@@ -223,4 +223,24 @@ interface OrchestrationTaskDao {
 
     @Query("SELECT * FROM orch_events WHERE rootConversationId = :rootId ORDER BY id DESC LIMIT :limit")
     fun observeRecentEvents(rootId: String, limit: Int = 30): Flow<List<OrchEventEntity>>
+
+    // ── Group / Agent Purge Cleanup ─────────────────────────────────────────────────────────
+
+    @Query("DELETE FROM orch_tasks WHERE rootConversationId = :rootId AND groupId = :groupId")
+    suspend fun deleteTasksByGroup(rootId: String, groupId: String): Int
+
+    @Query("DELETE FROM orch_tasks WHERE rootConversationId = :rootId AND (assigneeAgentId IN (:agentIds) OR createdByAgentId IN (:agentIds))")
+    suspend fun deleteTasksByAgents(rootId: String, agentIds: List<String>): Int
+
+    @Query("DELETE FROM orch_artifacts WHERE rootConversationId = :rootId AND groupId = :groupId")
+    suspend fun deleteArtifactsByGroup(rootId: String, groupId: String): Int
+
+    @Query("DELETE FROM orch_artifacts WHERE rootConversationId = :rootId AND authorAgentId IN (:agentIds)")
+    suspend fun deleteArtifactsByAuthors(rootId: String, agentIds: List<String>): Int
+
+    @Query("DELETE FROM orch_subscriptions WHERE rootConversationId = :rootId AND filterGroupId = :groupId")
+    suspend fun deleteSubscriptionsByGroup(rootId: String, groupId: String): Int
+
+    @Query("DELETE FROM orch_subscriptions WHERE rootConversationId = :rootId AND subscriberAgentId IN (:agentIds)")
+    suspend fun deleteSubscriptionsByAgents(rootId: String, agentIds: List<String>): Int
 }
