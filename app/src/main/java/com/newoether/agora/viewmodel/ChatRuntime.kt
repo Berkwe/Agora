@@ -173,10 +173,8 @@ class ChatRuntime(
     )
 
     internal val directQueuedSend = DirectQueuedMessageInjector(
-        appContext = appContext,
-        conversations = conversations,
         registry = registry,
-        clients = clients,
+        stopGeneration = { conversationId, origin -> generationStop.stopAndAwait(conversationId, origin) },
         scope = scope,
     )
 

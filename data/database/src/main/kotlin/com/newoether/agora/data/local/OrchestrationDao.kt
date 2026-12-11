@@ -161,6 +161,26 @@ interface OrchestrationDao {
     @Query("DELETE FROM orch_groups WHERE id = :groupId AND rootConversationId = :rootId")
     suspend fun deleteGroup(groupId: String, rootId: String): Int
 
+    @Query("DELETE FROM orch_group_members WHERE groupId = :groupId")
+    suspend fun deleteGroupMembers(groupId: String): Int
+
+    @Query("DELETE FROM orch_group_members WHERE agentId = :agentId")
+    suspend fun deleteAgentGroupMemberships(agentId: String): Int
+
+    @Query("DELETE FROM orch_agents WHERE conversationId = :agentId AND depth > 0")
+    suspend fun deleteNonRootAgent(agentId: String): Int
+
+    @Query(
+        """
+        UPDATE orch_agents
+        SET lifecycleState = :nextState, sleepReason = :sleepReason, updatedAt = :at
+        WHERE depth > 0 AND conversationId IN (
+            SELECT agentId FROM orch_group_members WHERE groupId = :groupId
+        )
+        """
+    )
+    suspend fun setGroupWorkersState(groupId: String, nextState: String, sleepReason: String?, at: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertGroupMember(member: OrchGroupMemberEntity)
 

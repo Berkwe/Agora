@@ -109,14 +109,13 @@ class GenerationManager(
         text: String,
         conversationId: String,
         status: MessageStatus,
-    ) {
-        AgoraForegroundService.showTerminalNotification(
-            context = app,
-            responseText = replaceCustomProviderIdsForDisplay(text, customProviders()),
-            conversationId = conversationId,
-            isError = status == MessageStatus.ERROR,
-        )
-    }
+    ) = TerminalNotificationRouter.post(
+        app = app,
+        conversations = conversations,
+        displayText = replaceCustomProviderIdsForDisplay(text, customProviders()),
+        conversationId = conversationId,
+        isError = status == MessageStatus.ERROR,
+    )
 
     internal fun fixedContextTokenCost(config: GenerationConfig, context: GenerationContext): Int =
         contextAccounting.fixedContextTokenCost(config, context)

@@ -91,7 +91,8 @@ class OrchestrationCoordinator(
         enqueueSteerInput = ::wakeAgentForEvent,
     )
 
-    val inspector = OrchestrationInspector(orchDao, chatDao, registry)
+    val inspector = OrchestrationInspector(orchDao, chatDao, registry, agentControlStore)
+    val waiter = OrchestrationWaiter(orchDao, taskDao, registry, clock)
 
     val watchdog = OrchestrationWatchdog(
         orchDao = orchDao,
@@ -123,7 +124,8 @@ class OrchestrationCoordinator(
                 updatedAt = now,
             ),
         )
-        if (orchDao.getAgent(rootConversationId) == null) {
+        val existingRoot = orchDao.getAgent(rootConversationId)
+        if (existingRoot == null) {
             orchDao.upsertAgent(
                 OrchAgentEntity(
                     conversationId = rootConversationId,
@@ -141,6 +143,9 @@ class OrchestrationCoordinator(
                     updatedAt = now,
                 ),
             )
+        } else if (existingRoot.lifecycleState == OrchAgentLifecycleState.FAILED.name) {
+            // Self-heal Root if a previous background wake failed while Root was busy.
+            orchDao.setAgentState(rootConversationId, OrchAgentLifecycleState.IDLE.name, null, now)
         }
         return checkNotNull(orchDao.getOrg(rootConversationId))
     }
@@ -230,6 +235,92 @@ class OrchestrationCoordinator(
             payloadJson = """{"estop_epoch":${org.estopEpoch}}""",
         )
         return org.estopEpoch
+    }
+
+    suspend fun triggerGroupEstop(
+        rootConversationId: String,
+        groupId: String,
+        reason: String? = "Scoped Group E-Stop",
+    ): Int {
+        val now = clock()
+        ensureOrg(rootConversationId)
+        val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
+        check(group.rootConversationId == rootConversationId) { "Group does not belong to this organization" }
+        val affected = orchDao.setGroupWorkersState(groupId, OrchAgentLifecycleState.ESTOPPED.name, reason, now)
+        val memberIds = orchDao.listGroupMemberIds(groupId)
+        for (memberId in memberIds) {
+            val agent = orchDao.getAgent(memberId) ?: continue
+            if (agent.depth > 0) {
+                resourceLocks.releaseAllForAgent(memberId)
+                stopAgentInternal(memberId)
+            }
+        }
+        eventBus.publish(
+            rootConversationId = rootConversationId,
+            eventType = OrchEventType.ESTOP_TRIGGERED,
+            actorAgentId = rootConversationId,
+            groupId = groupId,
+            payloadJson = """{"group_id":"$groupId","affected_agents":$affected,"reason":"${reason.orEmpty().replace("\"", "\\\"")}"}""",
+        )
+        return affected
+    }
+
+    suspend fun resumeGroup(rootConversationId: String, groupId: String): Int {
+        val now = clock()
+        val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
+        check(group.rootConversationId == rootConversationId) { "Group does not belong to this organization" }
+        val resumed = orchDao.setGroupWorkersState(groupId, OrchAgentLifecycleState.IDLE.name, null, now)
+        eventBus.publish(
+            rootConversationId = rootConversationId,
+            eventType = OrchEventType.ORG_RESUMED,
+            actorAgentId = rootConversationId,
+            groupId = groupId,
+            payloadJson = """{"group_id":"$groupId","resumed_agents":$resumed}""",
+        )
+        return resumed
+    }
+
+    data class DeletedGroupResult(
+        val groupId: String,
+        val deleted: Boolean,
+        val deletedAgentIds: List<String>,
+    )
+
+    suspend fun deleteGroup(
+        rootConversationId: String,
+        callerAgentId: String,
+        groupId: String,
+        deleteAgents: Boolean = false,
+    ): DeletedGroupResult {
+        val caller = checkNotNull(orchDao.getAgent(callerAgentId)) { "Unknown caller agent '$callerAgentId'" }
+        val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
+        check(group.rootConversationId == rootConversationId && caller.rootConversationId == rootConversationId) {
+            "Cross-organization group deletion denied"
+        }
+        check(caller.depth == 0 || caller.canSpawn || group.leadAgentId == callerAgentId) {
+            "Caller '${caller.name}' is not authorized to delete group '${group.name}'"
+        }
+        val memberIds = orchDao.listGroupMemberIds(groupId)
+        orchDao.deleteGroupMembers(groupId)
+        val deleted = orchDao.deleteGroup(groupId, rootConversationId) > 0
+        val deletedAgents = mutableListOf<String>()
+        if (deleteAgents) {
+            for (memberId in memberIds) {
+                val member = orchDao.getAgent(memberId) ?: continue
+                if (member.depth > 0) {
+                    stopAgentInternal(memberId)
+                    orchDao.deleteAgentGroupMemberships(memberId)
+                    if (orchDao.deleteNonRootAgent(memberId) > 0) {
+                        agentControlStore.remove(memberId)
+                        runCatching {
+                            conversations?.deleteConversation(memberId) ?: chatDao.deleteConversation(memberId)
+                        }
+                        deletedAgents += memberId
+                    }
+                }
+            }
+        }
+        return DeletedGroupResult(groupId = groupId, deleted = deleted, deletedAgentIds = deletedAgents)
     }
 
     // ── Dynamic Groups ──────────────────────────────────────────────────────────────────────
@@ -530,7 +621,11 @@ class OrchestrationCoordinator(
                 val current = orchDao.getAgent(agentId)
                 // Always transition back to IDLE after a wake turn unless agent deliberately entered SLEEPING/ESTOPPED/STOPPED/FAILED.
                 if (current != null && current.lifecycleState == OrchAgentLifecycleState.RUNNING.name) {
-                    val nextState = if (succeeded) OrchAgentLifecycleState.IDLE.name else OrchAgentLifecycleState.FAILED.name
+                    val nextState = if (succeeded || current.depth == 0) {
+                        OrchAgentLifecycleState.IDLE.name
+                    } else {
+                        OrchAgentLifecycleState.FAILED.name
+                    }
                     orchDao.setAgentState(agentId, nextState, null, finishNow)
                 }
                 resourceLocks.releaseAllForAgent(agentId)
@@ -547,10 +642,15 @@ class OrchestrationCoordinator(
         val agent = orchDao.getAgent(agentId) ?: return false
         val org = orchDao.getOrg(agent.rootConversationId) ?: return false
         if (org.estopped || org.estopEpoch != expectedEstopEpoch) return false
-        if (urgent && registry.get(agentId)?.generating?.value == true) {
-            stopAgentInternal(agentId)
+        if (agent.lifecycleState == OrchAgentLifecycleState.ESTOPPED.name) return false
+        // Dispatch wake asynchronously so orch_send_message returns immediately after durable persistence.
+        scope.launch {
+            if (urgent && registry.get(agentId)?.generating?.value == true) {
+                stopAgentInternal(agentId)
+            }
+            wakeAgentForEvent(agentId, formattedMessage, expectedEstopEpoch)
         }
-        return wakeAgentForEvent(agentId, formattedMessage, expectedEstopEpoch)
+        return true
     }
 
     private fun launchManagedTurn(

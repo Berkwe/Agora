@@ -983,6 +983,9 @@
     <string name="orchestration_include_thoughts_desc">When off, live inspection returns status, tool calls, and redacted output summaries unless reasoning is explicitly requested.</string>
     <string name="orchestration_auto_recover">Auto-recover organizations on restart</string>
     <string name="orchestration_auto_recover_desc">Reclaim expired leases and resume durable mailboxes automatically after app restarts (never restarts E-Stopped orgs).</string>
+    <string name="orchestration_notify_completion">Orchestration agent notifications</string>
+    <string name="orchestration_notify_completion_desc">Send a separate system notification whenever an orchestration agent finishes a turn (independent of classic subagent notifications).</string>
+    <string name="agora_orchestration_responded">Orchestration · %1$s</string>
     <string name="orchestration_guarantees_title">Runtime Guarantees</string>
     <string name="orchestration_guarantees_desc">Strict downward privilege monotonicity, atomic lease generation fencing, secret redaction, and per-session 192-bit MCP Bearer isolation are always enforced.</string>
     <string name="orchestration_estopped_badge">E-STOP</string>

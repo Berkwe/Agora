@@ -2,6 +2,7 @@ package com.newoether.agora.orchestration
 
 import com.newoether.agora.data.local.OrchMessageEntity
 import com.newoether.agora.data.local.OrchestrationDao
+import com.newoether.agora.model.OrchAgentLifecycleState
 import com.newoether.agora.model.OrchEventType
 import com.newoether.agora.model.OrchMessageDeliveryState
 import com.newoether.agora.model.OrchMessageKind
@@ -23,10 +24,17 @@ class OrchestrationMessageBus(
 ) {
     private val seqMutex = Mutex()
 
+    data class RecipientDeliveryStatus(
+        val agentId: String,
+        val messageId: String,
+        val deliveryState: String,
+    )
+
     data class SendResult(
         val messageIds: List<String>,
         val deduplicated: Boolean,
         val deliveredRecipients: List<String>,
+        val recipientStatuses: List<RecipientDeliveryStatus> = emptyList(),
     )
 
     suspend fun sendDirect(
@@ -45,9 +53,16 @@ class OrchestrationMessageBus(
         require(body.isNotBlank()) { "Message body is required" }
         val org = checkNotNull(orchDao.getOrg(rootConversationId)) { "Organization not found" }
         check(!org.estopped) { "Organization is E-Stopped; messaging is frozen" }
+        val sender = orchDao.getAgent(fromAgentId)
+        check(sender?.lifecycleState != OrchAgentLifecycleState.ESTOPPED.name) {
+            "Sender agent '$fromAgentId' is E-Stopped; messaging is frozen"
+        }
         val target = checkNotNull(orchDao.getAgent(toAgentId)) { "Recipient agent '$toAgentId' not found" }
         check(target.rootConversationId == rootConversationId) {
             "Cross-organization messaging denied: '$toAgentId' is not in org '$rootConversationId'"
+        }
+        check(target.lifecycleState != OrchAgentLifecycleState.ESTOPPED.name) {
+            "Recipient agent '${target.name}' is E-Stopped; messaging is frozen"
         }
         enforceRateLimit(rootConversationId, fromAgentId)
 
@@ -67,7 +82,12 @@ class OrchestrationMessageBus(
             estopEpoch = org.estopEpoch,
         )
         if (!inserted) {
-            return SendResult(listOf(entity.id), deduplicated = true, deliveredRecipients = emptyList())
+            return SendResult(
+                messageIds = listOf(entity.id),
+                deduplicated = true,
+                deliveredRecipients = emptyList(),
+                recipientStatuses = listOf(RecipientDeliveryStatus(toAgentId, entity.id, entity.deliveryState)),
+            )
         }
 
         eventBus.publish(
@@ -79,7 +99,13 @@ class OrchestrationMessageBus(
         )
 
         val delivered = if (autoDeliver && drainRecipient(toAgentId) > 0) listOf(toAgentId) else emptyList()
-        return SendResult(listOf(entity.id), deduplicated = false, deliveredRecipients = delivered)
+        val finalState = orchDao.getMessage(entity.id)?.deliveryState ?: entity.deliveryState
+        return SendResult(
+            messageIds = listOf(entity.id),
+            deduplicated = false,
+            deliveredRecipients = delivered,
+            recipientStatuses = listOf(RecipientDeliveryStatus(toAgentId, entity.id, finalState)),
+        )
     }
 
     suspend fun sendToGroup(
@@ -97,18 +123,29 @@ class OrchestrationMessageBus(
         require(body.isNotBlank()) { "Message body is required" }
         val org = checkNotNull(orchDao.getOrg(rootConversationId)) { "Organization not found" }
         check(!org.estopped) { "Organization is E-Stopped; messaging is frozen" }
+        val sender = orchDao.getAgent(fromAgentId)
+        check(sender?.lifecycleState != OrchAgentLifecycleState.ESTOPPED.name) {
+            "Sender agent '$fromAgentId' is E-Stopped; messaging is frozen"
+        }
         val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
         check(group.rootConversationId == rootConversationId) { "Group does not belong to this organization" }
         enforceRateLimit(rootConversationId, fromAgentId)
 
         val members = orchDao.listGroupMemberIds(groupId).filterNot { it == fromAgentId }
+        val activeMembers = members.filter { id ->
+            orchDao.getAgent(id)?.lifecycleState != OrchAgentLifecycleState.ESTOPPED.name
+        }
+        if (members.isNotEmpty() && activeMembers.isEmpty()) {
+            throw IllegalStateException("All recipients in group '${group.name}' are E-Stopped; messaging is frozen")
+        }
         val baseKey = idempotencyKey?.takeIf(String::isNotBlank) ?: UUID.randomUUID().toString()
         val effectiveThread = threadId ?: UUID.randomUUID().toString()
         val ids = mutableListOf<String>()
         val delivered = mutableListOf<String>()
-        var allDeduplicated = members.isNotEmpty()
+        val statuses = mutableListOf<RecipientDeliveryStatus>()
+        var allDeduplicated = activeMembers.isNotEmpty()
 
-        for (memberId in members) {
+        for (memberId in activeMembers) {
             val (entity, inserted) = persistOne(
                 rootConversationId = rootConversationId,
                 fromAgentId = fromAgentId,
@@ -130,8 +167,15 @@ class OrchestrationMessageBus(
                     delivered += memberId
                 }
             }
+            val finalState = orchDao.getMessage(entity.id)?.deliveryState ?: entity.deliveryState
+            statuses += RecipientDeliveryStatus(memberId, entity.id, finalState)
         }
-        return SendResult(ids, deduplicated = allDeduplicated, deliveredRecipients = delivered)
+        return SendResult(
+            messageIds = ids,
+            deduplicated = allDeduplicated,
+            deliveredRecipients = delivered,
+            recipientStatuses = statuses,
+        )
     }
 
     /**
@@ -142,7 +186,7 @@ class OrchestrationMessageBus(
     suspend fun drainRecipient(agentId: String, maxBatch: Int = 10): Int {
         val agent = orchDao.getAgent(agentId) ?: return 0
         val org = orchDao.getOrg(agent.rootConversationId) ?: return 0
-        if (org.estopped) return 0
+        if (org.estopped || agent.lifecycleState == OrchAgentLifecycleState.ESTOPPED.name) return 0
 
         val now = clock()
         val candidates = orchDao.listDeliverableMessages(agentId, now, maxBatch)

@@ -161,6 +161,7 @@ class AgoraForegroundService : Service() {
         const val CHANNEL_ID = "agora_generation_status"
         const val NOTIFICATION_ID = 1
         private const val COMPLETION_CHANNEL_ID = "agora_completed"
+        private const val ORCHESTRATION_COMPLETION_CHANNEL_ID = "agora_orchestration_completion"
         private const val TAG = "AgoraForegroundService"
         private val mainHandler = Handler(Looper.getMainLooper())
         @Volatile private var instance: AgoraForegroundService? = null
@@ -262,6 +263,7 @@ class AgoraForegroundService : Service() {
         fun createChannels(context: Context) {
             createGenerationChannel(context)
             createCompletionChannel(context)
+            createOrchestrationCompletionChannel(context)
         }
 
         private fun createGenerationChannel(context: Context) {
@@ -315,6 +317,57 @@ class AgoraForegroundService : Service() {
             } catch (e: RuntimeException) {
                 DebugLog.w(TAG, "Failed to show terminal notification", e)
             }
+        }
+
+        fun showOrchestrationNotification(
+            context: Context,
+            agentName: String,
+            responseText: String,
+            conversationId: String,
+            isError: Boolean,
+        ) {
+            createOrchestrationCompletionChannel(context)
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val displayText = if (responseText.length > 200) responseText.take(200) + "…" else responseText
+            val title = if (isError) {
+                context.getString(R.string.app_name)
+            } else {
+                context.getString(R.string.agora_orchestration_responded, agentName.ifBlank { "Agent" })
+            }
+            val notification = NotificationCompat.Builder(context, ORCHESTRATION_COMPLETION_CHANNEL_ID)
+                .setContentTitle(title)
+                .setContentText(displayText)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentIntent(
+                    createPendingIntent(
+                        context,
+                        stableCompletionNotificationId(conversationId),
+                        conversationId,
+                    )
+                )
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(displayText))
+                .build()
+
+            try {
+                manager.notify(stableCompletionNotificationId(conversationId), notification)
+            } catch (e: RuntimeException) {
+                DebugLog.w(TAG, "Failed to show orchestration notification", e)
+            }
+        }
+
+        private fun createOrchestrationCompletionChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val channel = NotificationChannel(
+                ORCHESTRATION_COMPLETION_CHANNEL_ID,
+                "Orchestration Agents",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Shown when an orchestration agent finishes a turn (configurable in Orchestration settings)"
+                setShowBadge(false)
+            }
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
 
         fun cancelTerminalNotification(context: Context, conversationId: String) {

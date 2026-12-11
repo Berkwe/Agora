@@ -107,6 +107,17 @@ class OrchestrationToolProvider(
             )
             add(
                 def(
+                    "orch_group_delete",
+                    "Delete a dynamic group from this organization, optionally stopping and deleting its non-root member agents.",
+                    mapOf(
+                        "group_id" to ToolProperty("string", "Group ID to delete."),
+                        "delete_agents" to ToolProperty("boolean", "Also stop and delete non-root agents in this group (default false)."),
+                    ),
+                    required = listOf("group_id"),
+                ),
+            )
+            add(
+                def(
                     "orch_send_message",
                     "Send a durable, idempotent message directly to a peer agent (to_agent_id) or a dynamic group (to_group_id) without routing through root.",
                     mapOf(
@@ -184,12 +195,35 @@ class OrchestrationToolProvider(
             )
             add(
                 def(
-                    "orch_estop",
-                    "Emergency-stop all non-root agents in this organization and latch estopEpoch so stale triggers cannot restart them.",
-                    mapOf("reason" to ToolProperty("string", "Reason for E-Stop.")),
+                    "orch_wait",
+                    "Bounded wait for an agent turn to finish, a task to reach a terminal state, or a message to be acknowledged.",
+                    mapOf(
+                        "agent_id" to ToolProperty("string", "Optional agent ID to wait until idle/terminal."),
+                        "task_id" to ToolProperty("string", "Optional task ID to wait until completed/failed/cancelled."),
+                        "message_id" to ToolProperty("string", "Optional message ID to wait until acknowledged."),
+                        "timeout_ms" to ToolProperty("integer", "Max wait in milliseconds (200..60000, default 15000)."),
+                    ),
                 ),
             )
-            add(def("orch_resume", "Resume an E-Stopped organization with a fresh estopEpoch.", emptyMap()))
+            add(
+                def(
+                    "orch_estop",
+                    "Emergency-stop all non-root agents in this organization (or only a specific group when group_id is provided).",
+                    mapOf(
+                        "reason" to ToolProperty("string", "Reason for E-Stop."),
+                        "group_id" to ToolProperty("string", "Optional group ID to E-Stop only that group without affecting other agents."),
+                    ),
+                ),
+            )
+            add(
+                def(
+                    "orch_resume",
+                    "Resume an E-Stopped organization (or a specific E-Stopped group when group_id is provided).",
+                    mapOf(
+                        "group_id" to ToolProperty("string", "Optional group ID to resume only that group."),
+                    ),
+                ),
+            )
         }
     }
 
@@ -211,6 +245,7 @@ class OrchestrationToolProvider(
             "orch_agent_list" -> handleList(rootId)
             "orch_group_create" -> handleGroupCreate(rootId, callerId, args)
             "orch_group_add_member" -> handleGroupAddMember(rootId, callerId, args)
+            "orch_group_delete" -> handleGroupDelete(rootId, callerId, args)
             "orch_send_message" -> handleSendMessage(rootId, callerId, args)
             "orch_read_inbox" -> handleReadInbox(callerId, args)
             "orch_ack_message" -> {
@@ -220,15 +255,28 @@ class OrchestrationToolProvider(
             "orch_inspect_agent" -> handleInspect(callerId, args)
             "orch_steer_agent" -> handleSteer(callerId, args)
             "orch_subscribe" -> handleSubscribe(rootId, callerId, args)
+            "orch_wait" -> handleWait(rootId, args)
             "orch_estop" -> {
-                check(callerId == rootId) { "Only the root agent may trigger organization E-Stop" }
-                val epoch = coordinator.triggerEstop(rootId, optStr(args, "reason"))
-                """{"estopped":true,"estop_epoch":$epoch}"""
+                check(callerId == rootId) { "Only the root agent may trigger E-Stop" }
+                val groupId = optStr(args, "group_id")
+                if (groupId != null) {
+                    val affected = coordinator.triggerGroupEstop(rootId, groupId, optStr(args, "reason"))
+                    """{"estopped":true,"scope":"group","group_id":"$groupId","affected_agents":$affected}"""
+                } else {
+                    val epoch = coordinator.triggerEstop(rootId, optStr(args, "reason"))
+                    """{"estopped":true,"scope":"organization","estop_epoch":$epoch}"""
+                }
             }
             "orch_resume" -> {
-                check(callerId == rootId) { "Only the root agent may resume an E-Stopped organization" }
-                val epoch = coordinator.resumeOrg(rootId)
-                """{"estopped":false,"estop_epoch":$epoch}"""
+                check(callerId == rootId) { "Only the root agent may resume E-Stop" }
+                val groupId = optStr(args, "group_id")
+                if (groupId != null) {
+                    val resumed = coordinator.resumeGroup(rootId, groupId)
+                    """{"estopped":false,"scope":"group","group_id":"$groupId","resumed_agents":$resumed}"""
+                } else {
+                    val epoch = coordinator.resumeOrg(rootId)
+                    """{"estopped":false,"scope":"organization","estop_epoch":$epoch}"""
+                }
             }
             else -> error("Unknown orchestration tool: $name")
         }
@@ -354,6 +402,39 @@ class OrchestrationToolProvider(
         return """{"ok":true}"""
     }
 
+    private suspend fun handleGroupDelete(rootId: String, callerId: String, args: JsonObject): String {
+        val res = coordinator.deleteGroup(
+            rootConversationId = rootId,
+            callerAgentId = callerId,
+            groupId = reqStr(args, "group_id"),
+            deleteAgents = optBool(args, "delete_agents") ?: false,
+        )
+        return buildJsonObject {
+            put("group_id", res.groupId)
+            put("deleted", res.deleted)
+            put("deleted_agent_ids", buildJsonArray { res.deletedAgentIds.forEach { add(JsonPrimitive(it)) } })
+        }.toString()
+    }
+
+    private suspend fun handleWait(rootId: String, args: JsonObject): String {
+        val res = coordinator.waiter.wait(
+            rootConversationId = rootId,
+            agentId = optStr(args, "agent_id"),
+            taskId = optStr(args, "task_id"),
+            messageId = optStr(args, "message_id"),
+            timeoutMs = optLong(args, "timeout_ms") ?: 15_000L,
+        )
+        return buildJsonObject {
+            put("completed", res.completed)
+            put("timed_out", res.timedOut)
+            put("target_type", res.targetType)
+            put("target_id", res.targetId)
+            put("status", res.status)
+            res.waitReason?.let { put("wait_reason", it) }
+            put("elapsed_ms", res.elapsedMs)
+        }.toString()
+    }
+
     private suspend fun handleSendMessage(rootId: String, callerId: String, args: JsonObject): String {
         val toAgent = optStr(args, "to_agent_id")
         val toGroup = optStr(args, "to_group_id")
@@ -391,6 +472,15 @@ class OrchestrationToolProvider(
             put("message_ids", buildJsonArray { res.messageIds.forEach { add(JsonPrimitive(it)) } })
             put("deduplicated", res.deduplicated)
             put("delivered_recipients", buildJsonArray { res.deliveredRecipients.forEach { add(JsonPrimitive(it)) } })
+            put("recipient_statuses", buildJsonArray {
+                res.recipientStatuses.forEach { st ->
+                    add(buildJsonObject {
+                        put("agent_id", st.agentId)
+                        put("message_id", st.messageId)
+                        put("delivery_state", st.deliveryState)
+                    })
+                }
+            })
         }.toString()
     }
 
@@ -494,12 +584,14 @@ class OrchestrationToolProvider(
             "orch_agent_list",
             "orch_group_create",
             "orch_group_add_member",
+            "orch_group_delete",
             "orch_send_message",
             "orch_read_inbox",
             "orch_ack_message",
             "orch_inspect_agent",
             "orch_steer_agent",
             "orch_subscribe",
+            "orch_wait",
             "orch_estop",
             "orch_resume",
         )

@@ -33,6 +33,7 @@ class OrchestrationSettingsStore(
         val DEFAULT_ORG_MAX_TURNS = intPreferencesKey("orchestration_default_org_max_turns")
         val INCLUDE_THOUGHTS_DEFAULT = booleanPreferencesKey("orchestration_include_thoughts_default")
         val AUTO_RECOVER_ON_RESTART = booleanPreferencesKey("orchestration_auto_recover_on_restart")
+        val NOTIFY_ON_AGENT_COMPLETION = booleanPreferencesKey("orchestration_notify_on_agent_completion")
     }
 
     private val data = context.orchestrationDataStore.data
@@ -60,6 +61,10 @@ class OrchestrationSettingsStore(
     val autoRecoverOnRestart: StateFlow<Boolean> = data
         .map { it[Keys.AUTO_RECOVER_ON_RESTART] ?: true }
         .stateIn(scope, SharingStarted.Eagerly, true)
+
+    val notifyOnAgentCompletion: StateFlow<Boolean> = data
+        .map { it[Keys.NOTIFY_ON_AGENT_COMPLETION] ?: false }
+        .stateIn(scope, SharingStarted.Eagerly, false)
 
     fun setEnabled(value: Boolean) {
         scope.launch { context.orchestrationDataStore.edit { it[Keys.ENABLED] = value } }
@@ -95,5 +100,9 @@ class OrchestrationSettingsStore(
 
     fun setAutoRecoverOnRestart(value: Boolean) {
         scope.launch { context.orchestrationDataStore.edit { it[Keys.AUTO_RECOVER_ON_RESTART] = value } }
+    }
+
+    fun setNotifyOnAgentCompletion(value: Boolean) {
+        scope.launch { context.orchestrationDataStore.edit { it[Keys.NOTIFY_ON_AGENT_COMPLETION] = value } }
     }
 }

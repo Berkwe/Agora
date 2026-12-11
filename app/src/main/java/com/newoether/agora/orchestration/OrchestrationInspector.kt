@@ -19,6 +19,7 @@ class OrchestrationInspector(
     private val orchDao: OrchestrationDao,
     private val chatDao: ChatDao,
     private val registry: ConversationStateRegistry,
+    private val agentControlStore: AgentControlConfigStore? = null,
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
     suspend fun inspect(
@@ -134,6 +135,8 @@ class OrchestrationInspector(
             }
         }
 
+        val targetChat = chatDao.getConversation(targetAgentId)
+        val control = agentControlStore?.get(targetAgentId)
         return OrchInspectSnapshot(
             agentId = target.conversationId,
             rootConversationId = target.rootConversationId,
@@ -143,6 +146,11 @@ class OrchestrationInspector(
             depth = target.depth,
             lifecycleState = target.lifecycleState,
             isLiveGenerating = liveState?.generating?.value == true,
+            effectiveModelId = control?.modelId ?: targetChat?.modelId,
+            effectiveThinkingLevel = control?.thinkingLevel,
+            effectivePermissionProfile = control?.permissionProfile?.name,
+            disabledToolGroups = control?.disabledToolGroups?.sorted().orEmpty(),
+            mcpEnabled = control?.mcpAccessPolicy?.enabled == true,
             currentRunId = liveState?.currentRunId(),
             spentTokens = target.spentTokens,
             budgetTokens = target.budgetTokens,

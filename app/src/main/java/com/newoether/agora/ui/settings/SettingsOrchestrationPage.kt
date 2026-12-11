@@ -3,6 +3,7 @@ package com.newoether.agora.ui.settings
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
@@ -38,6 +39,7 @@ fun SettingsOrchestrationPage(onBack: () -> Unit) {
     val defaultOrgMaxTurns by store.defaultOrgMaxTurns.collectAsState()
     val includeThoughtsDefault by store.includeThoughtsDefault.collectAsState()
     val autoRecoverOnRestart by store.autoRecoverOnRestart.collectAsState()
+    val notifyOnAgentCompletion by store.notifyOnAgentCompletion.collectAsState()
 
     CollapsingSettingsScaffold(
         title = stringResource(R.string.settings_orchestration),
@@ -157,6 +159,29 @@ fun SettingsOrchestrationPage(onBack: () -> Unit) {
                                         value = autoRecoverOnRestart,
                                         role = Role.Switch,
                                         onValueChange = store::setAutoRecoverOnRestart,
+                                    ),
+                            )
+                        },
+                        {
+                            SettingsItem(
+                                headlineContent = { Text(stringResource(R.string.orchestration_notify_completion)) },
+                                supportingContent = { Text(stringResource(R.string.orchestration_notify_completion_desc)) },
+                                leadingContent = {
+                                    Icon(
+                                        Icons.Rounded.Notifications,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                },
+                                trailingContent = {
+                                    Switch(checked = notifyOnAgentCompletion, onCheckedChange = null)
+                                },
+                                modifier = Modifier
+                                    .testTag("orchestration-notify-completion")
+                                    .toggleable(
+                                        value = notifyOnAgentCompletion,
+                                        role = Role.Switch,
+                                        onValueChange = store::setNotifyOnAgentCompletion,
                                     ),
                             )
                         },

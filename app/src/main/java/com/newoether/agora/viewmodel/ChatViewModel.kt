@@ -768,7 +768,7 @@ class ChatViewModel(
 
     fun removeQueuedSend(id: String) = currentRuntimeFacade.removeQueuedSend(id)
     fun sendQueuedNow() = currentRuntimeFacade.requestQueueDrain()
-    fun sendQueuedItemNow(id: String) = chatRuntime.directQueuedSend.sendQueuedItemDirectly(currentConversationId.value, id)
+    fun sendQueuedItemNow(id: String) = chatRuntime.directQueuedSend.sendQueuedItemDirectly(currentConversationId.value, id, phoneClient)
     fun stopGeneration() = chatRuntime.generationStop.stop(currentConversationId.value, phoneClient)
 
     fun regenerate(messageId: String): Boolean = generationController.regenerate(
