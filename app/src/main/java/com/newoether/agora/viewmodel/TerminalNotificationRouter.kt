@@ -47,6 +47,7 @@ internal object TerminalNotificationRouter {
                 responseText = displayText,
                 conversationId = conversationId,
                 isError = isError,
+                conversationTitle = conv?.title,
             )
         }
     }

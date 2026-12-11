@@ -296,6 +296,7 @@ class OrchestrationCoordinator(
         val deletedTasks: Int = 0,
         val deletedArtifacts: Int = 0,
         val deletedSubscriptions: Int = 0,
+        val deletedMessages: Int = 0,
     )
 
     suspend fun deleteGroup(
@@ -333,27 +334,20 @@ class OrchestrationCoordinator(
                 }
             }
         }
-        var deletedTasks = 0
-        var deletedArtifacts = 0
-        var deletedSubs = 0
+        var deletedTasks = 0; var deletedArtifacts = 0; var deletedSubs = 0; var deletedMsgs = 0
         if (purge) {
             deletedTasks += taskDao.deleteTasksByGroup(rootConversationId, groupId)
             deletedArtifacts += taskDao.deleteArtifactsByGroup(rootConversationId, groupId)
             deletedSubs += taskDao.deleteSubscriptionsByGroup(rootConversationId, groupId)
+            deletedMsgs += orchDao.deleteMessagesByGroup(rootConversationId, groupId)
             if (deletedAgents.isNotEmpty()) {
                 deletedTasks += taskDao.deleteTasksByAgents(rootConversationId, deletedAgents)
                 deletedArtifacts += taskDao.deleteArtifactsByAuthors(rootConversationId, deletedAgents)
                 deletedSubs += taskDao.deleteSubscriptionsByAgents(rootConversationId, deletedAgents)
+                deletedMsgs += orchDao.deleteMessagesByAgents(rootConversationId, deletedAgents)
             }
         }
-        return DeletedGroupResult(
-            groupId = groupId,
-            deleted = deleted,
-            deletedAgentIds = deletedAgents,
-            deletedTasks = deletedTasks,
-            deletedArtifacts = deletedArtifacts,
-            deletedSubscriptions = deletedSubs,
-        )
+        return DeletedGroupResult(groupId, deleted, deletedAgents, deletedTasks, deletedArtifacts, deletedSubs, deletedMsgs)
     }
 
     // ── Dynamic Groups ──────────────────────────────────────────────────────────────────────
@@ -631,19 +625,21 @@ class OrchestrationCoordinator(
         if (agent.lifecycleState == OrchAgentLifecycleState.ESTOPPED.name) return false
         val turnGen = nextTurnGeneration(agentId)
         val now = clock()
-        orchDao.transitionAgentStateCas(
-            agentId = agentId,
-            allowedFrom = listOf(
-                OrchAgentLifecycleState.SLEEPING.name,
-                OrchAgentLifecycleState.IDLE.name,
-                OrchAgentLifecycleState.COMPLETED.name,
-                OrchAgentLifecycleState.STOPPED.name,
-                OrchAgentLifecycleState.FAILED.name,
-            ),
-            nextState = OrchAgentLifecycleState.RUNNING.name,
-            sleepReason = null,
-            at = now,
-        )
+        if (agent.depth > 0) {
+            orchDao.transitionAgentStateCas(
+                agentId = agentId,
+                allowedFrom = listOf(
+                    OrchAgentLifecycleState.SLEEPING.name,
+                    OrchAgentLifecycleState.IDLE.name,
+                    OrchAgentLifecycleState.COMPLETED.name,
+                    OrchAgentLifecycleState.STOPPED.name,
+                    OrchAgentLifecycleState.FAILED.name,
+                ),
+                nextState = OrchAgentLifecycleState.RUNNING.name,
+                sleepReason = null,
+                at = now,
+            )
+        }
         var succeeded = false
         try {
             orchDao.touchAgentHeartbeat(agentId, clock())

@@ -286,6 +286,7 @@ class AgoraForegroundService : Service() {
             responseText: String,
             conversationId: String,
             isError: Boolean,
+            conversationTitle: String? = null,
         ) {
             createCompletionChannel(context)
             val manager = context.getSystemService(NotificationManager::class.java)
@@ -294,10 +295,15 @@ class AgoraForegroundService : Service() {
             } else {
                 responseText
             }
+            val cleanTitle = conversationTitle?.trim()?.takeIf { it.isNotBlank() && !it.equals("New Chat", ignoreCase = true) }
+            val notifTitle = when {
+                isError && cleanTitle != null -> "$cleanTitle · Error"
+                isError -> context.getString(R.string.app_name)
+                cleanTitle != null -> cleanTitle
+                else -> context.getString(R.string.agora_responded)
+            }
             val notification = NotificationCompat.Builder(context, COMPLETION_CHANNEL_ID)
-                .setContentTitle(
-                    context.getString(if (isError) R.string.app_name else R.string.agora_responded)
-                )
+                .setContentTitle(notifTitle)
                 .setContentText(displayText)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentIntent(

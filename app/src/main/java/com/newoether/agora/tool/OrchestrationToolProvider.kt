@@ -386,7 +386,7 @@ class OrchestrationToolProvider(
     }
 
     private suspend fun handleGroupCreate(rootId: String, callerId: String, args: JsonObject): String {
-        val members = (args["member_ids"] as? JsonArray)?.map { it.jsonPrimitive.content }.orEmpty()
+        val members = ((args["member_ids"] ?: args["initial_member_ids"]) as? JsonArray)?.map { it.jsonPrimitive.content }.orEmpty()
         val group = coordinator.createGroup(
             rootConversationId = rootId,
             actorAgentId = callerId,
@@ -429,6 +429,7 @@ class OrchestrationToolProvider(
             put("deleted_tasks", res.deletedTasks)
             put("deleted_artifacts", res.deletedArtifacts)
             put("deleted_subscriptions", res.deletedSubscriptions)
+            put("deleted_messages", res.deletedMessages)
         }.toString()
     }
 

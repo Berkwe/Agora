@@ -170,6 +170,12 @@ interface OrchestrationDao {
     @Query("DELETE FROM orch_agents WHERE conversationId = :agentId AND depth > 0")
     suspend fun deleteNonRootAgent(agentId: String): Int
 
+    @Query("DELETE FROM orch_messages WHERE rootConversationId = :rootId AND toGroupId = :groupId")
+    suspend fun deleteMessagesByGroup(rootId: String, groupId: String): Int
+
+    @Query("DELETE FROM orch_messages WHERE rootConversationId = :rootId AND (fromAgentId IN (:agentIds) OR toAgentId IN (:agentIds))")
+    suspend fun deleteMessagesByAgents(rootId: String, agentIds: List<String>): Int
+
     @Query(
         """
         UPDATE orch_agents
