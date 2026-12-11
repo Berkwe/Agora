@@ -23,8 +23,16 @@ internal object AgentPolicyArgParser {
         "permission_profile" to ToolProperty("string", "Execution permission profile: read_only, ask_on_write, or full_access (cannot exceed parent)."),
         "disabled_tool_groups" to ToolProperty("array", "Optional tool groups to disable for this child (e.g. shell, web_search, mcp, memory, phone).", items = ToolProperty("string", "Tool group ID")),
         "mcp_enabled" to ToolProperty("boolean", "Allow MCP access for this child (default false; cannot exceed parent)."),
-        "mcp_server_policies" to ToolProperty("object", "Optional map of server_id -> allow|ask|deny."),
-        "mcp_tool_policies" to ToolProperty("object", "Optional map of 'server_id::tool_name' -> allow|ask|deny."),
+        "mcp_server_policies" to ToolProperty(
+            "array",
+            "Optional per-server MCP rules formatted as 'server_id=allow|ask|deny'.",
+            items = ToolProperty("string", "Rule formatted as 'server_id=allow|ask|deny'."),
+        ),
+        "mcp_tool_policies" to ToolProperty(
+            "array",
+            "Optional per-tool MCP rules formatted as 'server_id::tool_name=allow|ask|deny'.",
+            items = ToolProperty("string", "Rule formatted as 'server_id::tool_name=allow|ask|deny'."),
+        ),
     )
 
     fun parseControlOverride(
@@ -91,7 +99,27 @@ internal object AgentPolicyArgParser {
     }
 
     private fun parsePolicyMap(element: kotlinx.serialization.json.JsonElement?): Map<String, McpPolicyAction> {
-        val obj = runCatching { element?.jsonObject }.getOrNull() ?: return emptyMap()
+        if (element == null) return emptyMap()
+        if (element is JsonArray) {
+            return buildMap {
+                element.forEach { item ->
+                    val raw = (item as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+                    val idx = raw.lastIndexOf('=')
+                    if (idx > 0 && idx < raw.lastIndex) {
+                        val key = raw.substring(0, idx).trim()
+                        val action = McpPolicyAction.fromWire(raw.substring(idx + 1).trim())
+                        if (key.isNotEmpty() && action != null) put(key, action)
+                    }
+                }
+            }
+        }
+        val obj = when (element) {
+            is JsonObject -> element
+            is JsonPrimitive -> if (element.isString) {
+                runCatching { kotlinx.serialization.json.Json.parseToJsonElement(element.content).jsonObject }.getOrNull()
+            } else null
+            else -> null
+        } ?: return emptyMap()
         return buildMap {
             obj.forEach { (key, value) ->
                 val action = McpPolicyAction.fromWire(runCatching { value.jsonPrimitive.content }.getOrNull())
