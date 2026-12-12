@@ -33,11 +33,11 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.newoether.agora.acp"
+        applicationId = "com.newoether.agora"
         minSdk = 26
         targetSdk = 36
         versionCode = 37
-        versionName = "2.3.4-acp"
+        versionName = "2.3.4"
 
 
         ndk {
