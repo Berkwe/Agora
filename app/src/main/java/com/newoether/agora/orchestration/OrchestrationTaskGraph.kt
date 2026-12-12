@@ -369,6 +369,74 @@ class OrchestrationTaskGraph(
         return after
     }
 
+    suspend fun releaseTask(
+        rootConversationId: String,
+        taskId: String,
+        callerAgentId: String,
+        reason: String? = null,
+    ): OrchTaskEntity = graphMutex.withLock {
+        val task = checkNotNull(taskDao.getTask(taskId)) { "Task '$taskId' not found" }
+        check(task.rootConversationId == rootConversationId) { "Task belongs to another organization" }
+        check(task.status in setOf(OrchTaskStatus.CLAIMED.name, OrchTaskStatus.IN_PROGRESS.name)) {
+            "Task '$taskId' is not leased (status=${task.status})"
+        }
+        val caller = orchDao.getAgent(callerAgentId)
+        val isOwner = task.leaseOwnerId == callerAgentId || task.assigneeAgentId == callerAgentId
+        val isSupervisor = caller != null && (caller.depth == 0 || caller.canSteerDescendants)
+        check(isOwner || isSupervisor) {
+            "Authorization denied: '$callerAgentId' cannot release task '$taskId' owned by '${task.leaseOwnerId}'"
+        }
+        val now = clock()
+        val updated = taskDao.releaseTaskLeaseCas(
+            taskId = taskId,
+            rootId = rootConversationId,
+            reason = reason?.takeIf(String::isNotBlank) ?: "Released by $callerAgentId",
+            at = now,
+        )
+        check(updated == 1) { "Task '$taskId' could not be released" }
+        val released = checkNotNull(taskDao.getTask(taskId))
+        eventBus.publish(
+            rootConversationId = rootConversationId,
+            eventType = OrchEventType.TASK_RECLAIMED,
+            actorAgentId = callerAgentId,
+            groupId = released.groupId,
+            taskId = released.id,
+            payloadJson = """{"reason":${quote(reason.orEmpty())},"status":"PENDING"}""",
+        )
+        released
+    }
+
+    suspend fun releaseAllAgentTasks(
+        rootConversationId: String,
+        agentId: String,
+        reason: String? = null,
+    ): Int = graphMutex.withLock {
+        val active = taskDao.listActiveTasksByAgent(rootConversationId, agentId)
+        if (active.isEmpty()) return@withLock 0
+        val now = clock()
+        var releasedCount = 0
+        for (task in active) {
+            val updated = taskDao.releaseTaskLeaseCas(
+                taskId = task.id,
+                rootId = rootConversationId,
+                reason = reason ?: "Agent '$agentId' unavailable",
+                at = now,
+            )
+            if (updated == 1) {
+                releasedCount++
+                eventBus.publish(
+                    rootConversationId = rootConversationId,
+                    eventType = OrchEventType.TASK_RECLAIMED,
+                    actorAgentId = agentId,
+                    groupId = task.groupId,
+                    taskId = task.id,
+                    payloadJson = """{"reason":${quote(reason.orEmpty())},"status":"PENDING"}""",
+                )
+            }
+        }
+        releasedCount
+    }
+
     suspend fun listTasks(rootConversationId: String, groupId: String? = null): List<OrchTaskEntity> {
         reclaimExpiredLeases(rootConversationId)
         return taskDao.listTasks(rootConversationId).let { all ->

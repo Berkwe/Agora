@@ -46,6 +46,7 @@ private const val STATUS_SIZE_DURATION_MS = 220
 internal fun ComposerStatusColumn(
     queuedSends: List<QueuedSend>,
     onRemoveQueuedSend: (String) -> Unit,
+    onEditQueuedSend: (String, String) -> Unit = { _, _ -> },
     onSendQueuedItemNow: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -54,6 +55,7 @@ internal fun ComposerStatusColumn(
         QueuedMessageRow(
             queued = queued,
             onRemove = { onRemoveQueuedSend(queued.id) },
+            onEdit = { newText -> onEditQueuedSend(queued.id, newText) },
             onSendNow = { onSendQueuedItemNow(queued.id) },
         )
     }

@@ -81,6 +81,15 @@ class OrchestrationTaskToolProvider(
                 required = listOf("task_id", "lease_generation"),
             ),
             def(
+                "orch_task_release",
+                "Release a CLAIMED/IN_PROGRESS task lease back to PENDING so another agent can claim it (useful when an agent fails or stops).",
+                mapOf(
+                    "task_id" to ToolProperty("string", "Task ID to release."),
+                    "reason" to ToolProperty("string", "Optional reason for releasing the lease."),
+                ),
+                required = listOf("task_id"),
+            ),
+            def(
                 "orch_task_list",
                 "List tasks in the shared organization DAG, optionally filtered by group_id.",
                 mapOf("group_id" to ToolProperty("string", "Optional group ID filter.")),
@@ -193,6 +202,19 @@ class OrchestrationTaskToolProvider(
                     put("status", updated?.status ?: "UNCHANGED")
                 }.toString()
             }
+            "orch_task_release" -> {
+                val released = coordinator.taskGraph.releaseTask(
+                    rootConversationId = rootId,
+                    taskId = reqStr(args, "task_id"),
+                    callerAgentId = callerId,
+                    reason = optStr(args, "reason"),
+                )
+                buildJsonObject {
+                    put("task_id", released.id)
+                    put("status", released.status)
+                    put("released", true)
+                }.toString()
+            }
             "orch_task_list" -> {
                 val tasks = coordinator.taskGraph.listTasks(rootId, optStr(args, "group_id"))
                 buildJsonArray {
@@ -295,6 +317,7 @@ class OrchestrationTaskToolProvider(
             "orch_task_claim",
             "orch_task_complete",
             "orch_task_fail",
+            "orch_task_release",
             "orch_task_list",
             "orch_artifact_put",
             "orch_artifact_get",

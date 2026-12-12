@@ -1008,4 +1008,13 @@
     <string name="orchestration_mail_title">Recent Peer Mail</string>
     <string name="orchestration_no_activity">No active resource locks, artifacts, or peer mail yet.</string>
     <string name="send_queued_now">Send now</string>
+    <string name="edit_queued_message">Edit queued message</string>
+    <string name="orchestration_delete_agent">Delete agent</string>
+    <string name="orchestration_delete_group">Delete group</string>
+    <string name="orchestration_delete_org">Delete orchestration</string>
+    <string name="orchestration_delete_agent_confirm">Delete agent "%1$s" and release its active tasks?</string>
+    <string name="orchestration_delete_group_confirm">Delete group "%1$s" along with all its agents, tasks, artifacts, and messages?</string>
+    <string name="orchestration_delete_org_confirm">Stop all running agents and permanently delete this entire orchestration (groups, agents, tasks, artifacts, and messages)?</string>
+    <string name="subagent_delete">Delete subagent</string>
+    <string name="subagent_delete_confirm">Stop and permanently delete subagent "%1$s"?</string>
 </resources>

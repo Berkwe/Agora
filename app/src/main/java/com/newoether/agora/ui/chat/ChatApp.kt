@@ -772,7 +772,7 @@ fun ChatApp(
                         onAdvancedClick = dialogState::showAdvanced,
                         onToolsClick = dialogState::showTools,
                         queuedSends = queuedSends,
-                        onRemoveQueuedSend = viewModel::removeQueuedSend, onSendQueuedNow = viewModel::sendQueuedNow, onSendQueuedItemNow = viewModel::sendQueuedItemNow,
+                        onRemoveQueuedSend = viewModel::removeQueuedSend, onEditQueuedSend = viewModel::updateQueuedSend, onSendQueuedNow = viewModel::sendQueuedNow, onSendQueuedItemNow = viewModel::sendQueuedItemNow,
                         isStopping = isStopping,
                         attachmentIngress = attachmentIngress,
                         voiceChatEntry = voiceChatEntry,

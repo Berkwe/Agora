@@ -99,6 +99,19 @@ internal class GuidanceLeaseStore(
         removed
     }
 
+    fun updateText(id: String, newText: String): Boolean = synchronized(lock) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return false
+        var updated = false
+        _queuedSends.value = _queuedSends.value.map { item ->
+            if (item.id == id) {
+                updated = true
+                item.copy(text = trimmed)
+            } else item
+        }
+        updated
+    }
+
     /** Transfer the pending batch to one explicit in-flight owner. */
     fun claim(): GuidanceBatchLease? = synchronized(lock) {
         if (disposed || _queuedSends.value.isEmpty()) return null

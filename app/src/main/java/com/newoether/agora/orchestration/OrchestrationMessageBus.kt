@@ -20,6 +20,7 @@ class OrchestrationMessageBus(
     private val orchDao: OrchestrationDao,
     private val eventBus: OrchestrationEventBus,
     private val deliverToAgent: suspend (agentId: String, formattedMessage: String, urgent: Boolean, estopEpoch: Long) -> Boolean,
+    private val canCommunicate: suspend (fromAgentId: String, toAgentId: String) -> Boolean = { _, _ -> true },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val seqMutex = Mutex()
@@ -63,6 +64,9 @@ class OrchestrationMessageBus(
         }
         check(target.lifecycleState != OrchAgentLifecycleState.ESTOPPED.name) {
             "Recipient agent '${target.name}' is E-Stopped; messaging is frozen"
+        }
+        check(canCommunicate(fromAgentId, toAgentId)) {
+            "Communication policy denied: '${sender?.name ?: fromAgentId}' is not permitted to message '${target.name}'"
         }
         enforceRateLimit(rootConversationId, fromAgentId)
 

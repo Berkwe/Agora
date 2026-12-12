@@ -11,7 +11,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import com.newoether.agora.AgoraApplication
+import kotlinx.coroutines.launch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -81,6 +91,36 @@ internal fun ConversationSubagentsSheet(
     val currentAgents by rememberUpdatedState(agents)
     val currentSelect by rememberUpdatedState(onSelect)
     var pendingSelection by remember { mutableStateOf<String?>(null) }
+    var deleteCandidate by remember { mutableStateOf<SubagentSummary?>(null) }
+    val context = LocalContext.current
+    deleteCandidate?.let { victim ->
+        AlertDialog(
+            onDismissRequest = { deleteCandidate = null },
+            title = { Text(stringResource(R.string.subagent_delete)) },
+            text = { Text(stringResource(R.string.subagent_delete_confirm, victim.title)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteCandidate = null
+                    val container = (context.applicationContext as? AgoraApplication)?.requireContainer()
+                    if (victim.id == conversationId) {
+                        onSelect(victim.parentConversationId)
+                    }
+                    container?.appScope?.launch {
+                        runCatching { container.taskExecutionEngine.stopConversationAndAwait(victim.id) }
+                        runCatching { container.loopManager.stopLoop(victim.id) }
+                        runCatching { container.conversationRepository.deleteConversation(victim.id) }
+                    }
+                }) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCandidate = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
     SmoothBottomSheet(
         state = sheet,
         onDismissRequest = {
@@ -148,6 +188,17 @@ internal fun ConversationSubagentsSheet(
                                 subagentStatusLabel(agent.status), style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else
                                     MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = { deleteCandidate = agent },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.subagent_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }

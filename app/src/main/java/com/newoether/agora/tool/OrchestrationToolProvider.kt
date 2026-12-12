@@ -70,11 +70,46 @@ class OrchestrationToolProvider(
                 add(
                     def(
                         "orch_agent_configure",
-                        "Root/ancestor full control: dynamically update a descendant agent's model, thinking level, permission profile, disabled tool groups, or MCP policies.",
+                        "Root/ancestor full control: update a descendant agent's model, thinking level, permission profile, tool groups, MCP, or comm policy. Pass rerun=true to immediately wake the agent with the new config.",
                         mapOf(
                             "agent_id" to ToolProperty("string", "Target descendant agent ID."),
                             "model_id" to ToolProperty("string", "Optional new allowed model ID."),
+                            "rerun" to ToolProperty("boolean", "If true, immediately rerun the agent with updated config (default false)."),
+                            "instruction" to ToolProperty("string", "Optional instruction used when rerun=true."),
                         ) + AgentPolicyArgParser.controlProperties,
+                        required = listOf("agent_id"),
+                    ),
+                )
+                add(
+                    def(
+                        "orch_agent_rerun",
+                        "Rerun/wake a FAILED, STOPPED, or IDLE descendant agent with its existing context and current model/policy config.",
+                        mapOf(
+                            "agent_id" to ToolProperty("string", "Target descendant agent ID."),
+                            "instruction" to ToolProperty("string", "Optional follow-up instruction for the rerun."),
+                        ),
+                        required = listOf("agent_id"),
+                    ),
+                )
+                add(
+                    def(
+                        "orch_agent_cancel",
+                        "Cancel a single descendant agent's live run without E-Stopping the whole group, setting it to STOPPED and releasing its task leases.",
+                        mapOf(
+                            "agent_id" to ToolProperty("string", "Target descendant agent ID."),
+                            "reason" to ToolProperty("string", "Optional cancellation reason."),
+                        ),
+                        required = listOf("agent_id"),
+                    ),
+                )
+                add(
+                    def(
+                        "orch_agent_delete",
+                        "Permanently delete a single descendant agent, removing group memberships and releasing task leases. Rejected if RUNNING or has undelivered messages unless force=true.",
+                        mapOf(
+                            "agent_id" to ToolProperty("string", "Target descendant agent ID."),
+                            "force" to ToolProperty("boolean", "Force stop & delete even if running or undelivered messages exist (default false)."),
+                        ),
                         required = listOf("agent_id"),
                     ),
                 )
@@ -242,7 +277,28 @@ class OrchestrationToolProvider(
         val args = json.parseToJsonElement(arguments.ifBlank { "{}" }).jsonObject
         val out = when (BuiltInToolNames.canonical(name)) {
             "orch_agent_spawn" -> handleSpawn(callerId, args, ctx)
-            "orch_agent_configure" -> handleConfigure(callerId, args, ctx)
+            "orch_agent_configure" -> handleConfigure(rootId, callerId, args, ctx)
+            "orch_agent_rerun" -> {
+                val targetId = reqStr(args, "agent_id")
+                val ok = coordinator.rerunAgent(rootId, callerId, targetId, optStr(args, "instruction"))
+                """{"agent_id":"$targetId","rerun_started":$ok}"""
+            }
+            "orch_agent_cancel" -> {
+                val targetId = reqStr(args, "agent_id")
+                val ok = coordinator.cancelAgent(rootId, callerId, targetId, optStr(args, "reason"))
+                """{"agent_id":"$targetId","cancelled":$ok,"state":"STOPPED"}"""
+            }
+            "orch_agent_delete" -> {
+                val res = coordinator.deleteAgent(rootId, callerId, reqStr(args, "agent_id"), optBool(args, "force") ?: false)
+                buildJsonObject {
+                    put("agent_id", res.agentId)
+                    put("deleted", true)
+                    put("removed_from_groups", res.removedFromGroups)
+                    put("released_tasks", res.releasedTasks)
+                    put("deleted_messages", res.deletedMessages)
+                    put("deleted_subscriptions", res.deletedSubscriptions)
+                }.toString()
+            }
             "orch_agent_list" -> handleList(rootId)
             "orch_group_create" -> handleGroupCreate(rootId, callerId, args)
             "orch_group_add_member" -> handleGroupAddMember(rootId, callerId, args)
@@ -256,7 +312,7 @@ class OrchestrationToolProvider(
             "orch_inspect_agent" -> handleInspect(callerId, args)
             "orch_steer_agent" -> handleSteer(callerId, args)
             "orch_subscribe" -> handleSubscribe(rootId, callerId, args)
-            "orch_wait" -> handleWait(rootId, args)
+            "orch_wait" -> handleWait(rootId, callerId, args)
             "orch_estop" -> {
                 check(callerId == rootId) { "Only the root agent may trigger E-Stop" }
                 val groupId = optStr(args, "group_id")
@@ -320,7 +376,7 @@ class OrchestrationToolProvider(
         }.toString()
     }
 
-    private suspend fun handleConfigure(callerId: String, args: JsonObject, ctx: GenerationContext): String {
+    private suspend fun handleConfigure(rootId: String, callerId: String, args: JsonObject, ctx: GenerationContext): String {
         val targetId = reqStr(args, "agent_id")
         val requestedModel = optStr(args, "model_id")
         if (requestedModel != null && !ctx.subagentModelIds.isNullOrEmpty()) {
@@ -328,9 +384,13 @@ class OrchestrationToolProvider(
         }
         val override = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false)
         val applied = coordinator.configureAgent(callerId, targetId, override, ctx)
+        val rerun = optBool(args, "rerun") == true
+        val rerunStarted = if (rerun) coordinator.rerunAgent(rootId, callerId, targetId, optStr(args, "instruction")) else false
         return buildJsonObject {
             put("agent_id", targetId)
             put("configured", true)
+            put("config_dirty", !rerunStarted)
+            if (rerun) put("rerun_started", rerunStarted)
             applied.modelId?.let { put("model_id", it) }
             applied.thinkingLevel?.let { put("thinking_level", it) }
             applied.permissionProfile?.let { put("permission_profile", it.wireValue) }
@@ -338,6 +398,7 @@ class OrchestrationToolProvider(
                 put("disabled_tool_groups", buildJsonArray { groups.sorted().forEach { add(JsonPrimitive(it)) } })
             }
             applied.mcpAccessPolicy?.let { put("mcp_enabled", it.enabled) }
+            applied.commPolicy?.let { put("comm_policy", it.mode.name.lowercase()) }
         }.toString()
     }
 
@@ -353,6 +414,9 @@ class OrchestrationToolProvider(
             put("budget_tokens", org?.budgetTokens ?: 0L)
             put("agents", buildJsonArray {
                 agents.forEach { a ->
+                    val (errText, errCode) = coordinator.resolveAgentError(a)
+                    val ctrl = coordinator.agentControlStore.get(a.conversationId)
+                    val undelivered = coordinator.orchDao.countUndeliveredMessages(a.conversationId)
                     add(buildJsonObject {
                         put("agent_id", a.conversationId)
                         put("parent_id", a.parentConversationId ?: "")
@@ -363,6 +427,12 @@ class OrchestrationToolProvider(
                         put("can_spawn", a.canSpawn)
                         put("spent_tokens", a.spentTokens)
                         put("budget_tokens", a.budgetTokens)
+                        put("turns_used", a.turnsUsed)
+                        put("undelivered_messages", undelivered)
+                        put("config_dirty", ctrl?.configDirty == true)
+                        ctrl?.commPolicy?.let { put("comm_policy", it.mode.name.lowercase()) }
+                        errText?.let { put("error_text", it) }
+                        errCode?.let { put("error_code", it) }
                     })
                 }
             })
@@ -421,10 +491,13 @@ class OrchestrationToolProvider(
             groupId = reqStr(args, "group_id"),
             deleteAgents = deleteAgents,
             purge = optBool(args, "purge") ?: deleteAgents,
+            dryRun = optBool(args, "dry_run") ?: false,
+            purgeOrphaned = optBool(args, "purge_orphaned_messages") ?: false,
         )
         return buildJsonObject {
             put("group_id", res.groupId)
             put("deleted", res.deleted)
+            put("dry_run", res.dryRun)
             put("deleted_agent_ids", buildJsonArray { res.deletedAgentIds.forEach { add(JsonPrimitive(it)) } })
             put("deleted_tasks", res.deletedTasks)
             put("deleted_artifacts", res.deletedArtifacts)
@@ -433,13 +506,14 @@ class OrchestrationToolProvider(
         }.toString()
     }
 
-    private suspend fun handleWait(rootId: String, args: JsonObject): String {
+    private suspend fun handleWait(rootId: String, callerId: String, args: JsonObject): String {
         val res = coordinator.waiter.wait(
             rootConversationId = rootId,
             agentId = optStr(args, "agent_id"),
             taskId = optStr(args, "task_id"),
             messageId = optStr(args, "message_id"),
             timeoutMs = optLong(args, "timeout_ms") ?: 15_000L,
+            callerAgentId = callerId,
         )
         return buildJsonObject {
             put("completed", res.completed)
@@ -598,7 +672,7 @@ class OrchestrationToolProvider(
 
     companion object {
         val NAMES = setOf(
-            "orch_agent_spawn", "orch_agent_configure",
+            "orch_agent_spawn", "orch_agent_configure", "orch_agent_rerun", "orch_agent_cancel", "orch_agent_delete",
             "orch_agent_list",
             "orch_group_create",
             "orch_group_add_member",

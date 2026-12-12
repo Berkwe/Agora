@@ -23,7 +23,11 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -35,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,10 +69,38 @@ internal fun ConversationOrchestrationSheet(
     onDismiss: () -> Unit,
     onSelectAgent: (String) -> Unit,
     onToggleEstop: () -> Unit,
+    onDeleteAgent: (String) -> Unit = {},
+    onDeleteGroup: (String) -> Unit = {},
+    onDeleteOrg: () -> Unit = {},
 ) {
     val sheet = rememberSmoothBottomSheetState()
     val listState = rememberLazyListState()
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    var confirmDelete by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
+    confirmDelete?.let { (title, message, onConfirm) ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text(title) },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = null
+                    onConfirm()
+                }) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+    val deleteAgentTitle = stringResource(R.string.orchestration_delete_agent)
+    val deleteGroupTitle = stringResource(R.string.orchestration_delete_group)
+    val deleteOrgTitle = stringResource(R.string.orchestration_delete_org)
+    val deleteOrgMsg = stringResource(R.string.orchestration_delete_org_confirm)
     val agentNameById = remember(snapshot.agents) {
         snapshot.agents.associate { it.conversationId to it.name }
     }
@@ -146,6 +179,16 @@ internal fun ConversationOrchestrationSheet(
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
+                    IconButton(
+                        onClick = { confirmDelete = Triple(deleteOrgTitle, deleteOrgMsg, onDeleteOrg) },
+                        modifier = Modifier.testTag("orchestration-delete-org-button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = deleteOrgTitle,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -186,22 +229,30 @@ internal fun ConversationOrchestrationSheet(
                 0 -> {
                     snapshot.groups.forEach { groupModel ->
                         item(key = "group-hdr:${groupModel.group.id}") {
+                            val grpMsg = stringResource(R.string.orchestration_delete_group_confirm, groupModel.group.name)
                             SheetSectionLabel(
                                 icon = Icons.Rounded.Groups,
                                 title = groupModel.group.name,
                                 trailing = groupModel.members.size.toString(),
                                 highlighted = groupModel.group.id == highlightGroupId,
+                                onDelete = {
+                                    confirmDelete = Triple(deleteGroupTitle, grpMsg) { onDeleteGroup(groupModel.group.id) }
+                                },
                             )
                         }
                         items(
                             items = groupModel.members,
                             key = { "grp:${groupModel.group.id}:${it.conversationId}" },
                         ) { member ->
+                            val agMsg = stringResource(R.string.orchestration_delete_agent_confirm, member.name)
                             OrchAgentListRow(
                                 agent = member,
                                 selected = member.conversationId == currentConversationId,
                                 isLead = groupModel.group.leadAgentId == member.conversationId,
                                 onClick = { onSelectAgent(member.conversationId) },
+                                onDelete = if (member.depth > 0) ({
+                                    confirmDelete = Triple(deleteAgentTitle, agMsg) { onDeleteAgent(member.conversationId) }
+                                }) else null,
                             )
                         }
                     }
@@ -215,11 +266,15 @@ internal fun ConversationOrchestrationSheet(
                             )
                         }
                         items(snapshot.ungroupedAgents, key = { "agent:${it.conversationId}" }) { agent ->
+                            val agMsg = stringResource(R.string.orchestration_delete_agent_confirm, agent.name)
                             OrchAgentListRow(
                                 agent = agent,
                                 selected = agent.conversationId == currentConversationId,
                                 isLead = agent.depth == 0,
                                 onClick = { onSelectAgent(agent.conversationId) },
+                                onDelete = if (agent.depth > 0) ({
+                                    confirmDelete = Triple(deleteAgentTitle, agMsg) { onDeleteAgent(agent.conversationId) }
+                                }) else null,
                             )
                         }
                     }
@@ -380,6 +435,7 @@ private fun OrchAgentListRow(
     selected: Boolean,
     isLead: Boolean,
     onClick: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     val mappedStatus = when (agent.lifecycleState) {
         "RUNNING" -> "running"
@@ -451,6 +507,19 @@ private fun OrchAgentListRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (onDelete != null) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = stringResource(R.string.orchestration_delete_agent),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -519,6 +588,7 @@ private fun SheetSectionLabel(
     title: String,
     trailing: String? = null,
     highlighted: Boolean = false,
+    onDelete: (() -> Unit)? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,

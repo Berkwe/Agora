@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -140,6 +141,33 @@ internal fun ConversationOrchestrationCapsuleStrip(
                     modifier = Modifier.testTag("orchestration-overview-capsule"),
                 )
             }
+
+            // Direct 1-tap E-Stop / Resume button right on the chat bar
+            if (current.runningAgentCount > 0 || current.org.estopped) {
+                val isEstopped = current.org.estopped
+                OrchestrationCapsule(
+                    label = if (isEstopped) stringResource(R.string.orchestration_estopped_badge) else stringResource(R.string.settings_orchestration),
+                    title = if (isEstopped) stringResource(R.string.orchestration_resume) else stringResource(R.string.orchestration_estop),
+                    status = if (isEstopped) "stopped" else "failed",
+                    icon = if (isEstopped) Icons.Rounded.PlayArrow else Icons.Rounded.StopCircle,
+                    emphasizedError = !isEstopped,
+                    selected = false,
+                    onClick = {
+                        val container = (context.applicationContext as? AgoraApplication)?.requireContainer()
+                        container?.appScope?.launch {
+                            if (isEstopped) {
+                                container.orchestrationCoordinator.resumeOrg(current.rootConversationId)
+                            } else {
+                                container.orchestrationCoordinator.triggerEstop(
+                                    current.rootConversationId,
+                                    reason = "User 1-tap E-Stop from chat bar",
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("orchestration-quick-estop-capsule"),
+                )
+            }
         }
 
         sheetState?.let { target ->
@@ -155,16 +183,60 @@ internal fun ConversationOrchestrationCapsuleStrip(
                 },
                 onToggleEstop = {
                     val container = (context.applicationContext as? AgoraApplication)?.requireContainer()
-                    if (container != null) {
-                        scope.launch {
-                            if (current.org.estopped) {
-                                container.orchestrationCoordinator.resumeOrg(current.rootConversationId)
-                            } else {
-                                container.orchestrationCoordinator.triggerEstop(
-                                    current.rootConversationId,
-                                    reason = "User E-Stop from chat UI",
-                                )
-                            }
+                    container?.appScope?.launch {
+                        if (current.org.estopped) {
+                            container.orchestrationCoordinator.resumeOrg(current.rootConversationId)
+                        } else {
+                            container.orchestrationCoordinator.triggerEstop(
+                                current.rootConversationId,
+                                reason = "User E-Stop from chat UI",
+                            )
+                        }
+                    }
+                },
+                onDeleteAgent = { agentId ->
+                    val container = (context.applicationContext as? AgoraApplication)?.requireContainer()
+                    if (agentId == conversationId) {
+                        onSelectConversation(current.rootConversationId)
+                    }
+                    container?.appScope?.launch {
+                        runCatching {
+                            container.orchestrationCoordinator.deleteAgent(
+                                rootConversationId = current.rootConversationId,
+                                callerAgentId = current.rootConversationId,
+                                targetAgentId = agentId,
+                                force = true,
+                            )
+                        }
+                    }
+                },
+                onDeleteGroup = { groupId ->
+                    val container = (context.applicationContext as? AgoraApplication)?.requireContainer()
+                    val groupMembers = current.groups.firstOrNull { it.group.id == groupId }?.members.orEmpty()
+                    if (groupMembers.any { it.conversationId == conversationId }) {
+                        onSelectConversation(current.rootConversationId)
+                    }
+                    container?.appScope?.launch {
+                        runCatching {
+                            container.orchestrationCoordinator.deleteGroup(
+                                rootConversationId = current.rootConversationId,
+                                callerAgentId = current.rootConversationId,
+                                groupId = groupId,
+                                deleteAgents = true,
+                                purge = true,
+                            )
+                        }
+                    }
+                },
+                onDeleteOrg = {
+                    val container = (context.applicationContext as? AgoraApplication)?.requireContainer()
+                    sheetState = null
+                    if (conversationId != current.rootConversationId) {
+                        onSelectConversation(current.rootConversationId)
+                    }
+                    container?.appScope?.launch {
+                        runCatching {
+                            container.orchestrationCoordinator.deleteOrganization(current.rootConversationId)
                         }
                     }
                 },

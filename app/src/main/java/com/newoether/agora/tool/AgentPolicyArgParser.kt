@@ -4,6 +4,8 @@ import com.newoether.agora.api.ToolProperty
 import com.newoether.agora.model.AgentMcpPolicy
 import com.newoether.agora.model.AgentPermissionProfile
 import com.newoether.agora.model.McpPolicyAction
+import com.newoether.agora.orchestration.AgentCommPolicy
+import com.newoether.agora.orchestration.AgentCommPolicyMode
 import com.newoether.agora.orchestration.AgentControlOverride
 import com.newoether.agora.viewmodel.GenerationContext
 import kotlinx.serialization.json.JsonArray
@@ -33,6 +35,9 @@ internal object AgentPolicyArgParser {
             "Optional per-tool MCP rules formatted as 'server_id::tool_name=allow|ask|deny'.",
             items = ToolProperty("string", "Rule formatted as 'server_id::tool_name=allow|ask|deny'."),
         ),
+        "comm_policy" to ToolProperty("string", "Inter-agent communication ACL: all, same_group_only, parent_only, or none."),
+        "allowed_peers" to ToolProperty("array", "Optional agent IDs explicitly allowed to communicate with this agent.", items = ToolProperty("string", "Agent ID")),
+        "blocked_peers" to ToolProperty("array", "Optional agent IDs explicitly blocked from communicating with this agent.", items = ToolProperty("string", "Agent ID")),
     )
 
     fun parseControlOverride(
@@ -65,12 +70,26 @@ internal object AgentPolicyArgParser {
             AgentMcpPolicy.restrictByParent(parentPolicy, requestedPolicy)
         } else null
 
+        val hasCommArgs = "comm_policy" in args || "allowed_peers" in args || "blocked_peers" in args
+        val commPolicy = if (hasCommArgs) {
+            val mode = AgentCommPolicyMode.fromWire((args["comm_policy"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
+                ?: AgentCommPolicyMode.ALL
+            val allowed = (args["allowed_peers"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.takeIf(String::isNotBlank) }
+                ?.toSet().orEmpty()
+            val blocked = (args["blocked_peers"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.takeIf(String::isNotBlank) }
+                ?.toSet().orEmpty()
+            AgentCommPolicy(mode = mode, allowedPeers = allowed, blockedPeers = blocked)
+        } else null
+
         return AgentControlOverride(
             modelId = modelId,
             thinkingLevel = thinking,
             permissionProfile = effectiveProfile,
             disabledToolGroups = disabledGroups,
             mcpAccessPolicy = mcpPolicy,
+            commPolicy = commPolicy,
         )
     }
 

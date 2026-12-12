@@ -22,6 +22,9 @@ import com.newoether.agora.model.OrchEventType
 import com.newoether.agora.viewmodel.ConversationStateRegistry
 import com.newoether.agora.viewmodel.GenerationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -87,6 +90,7 @@ class OrchestrationCoordinator(
         orchDao = orchDao,
         eventBus = eventBus,
         deliverToAgent = ::deliverMailboxMessage,
+        canCommunicate = { fromId, toId -> lifecycleHelper.canCommunicate(fromId, toId) },
         clock = clock,
     )
 
@@ -102,6 +106,23 @@ class OrchestrationCoordinator(
 
     val inspector = OrchestrationInspector(orchDao, chatDao, registry, agentControlStore)
     val waiter = OrchestrationWaiter(orchDao, taskDao, registry, clock)
+
+    private val lifecycleHelper: OrchestrationLifecycleHelper by lazy {
+        OrchestrationLifecycleHelper(
+            orchDao = orchDao,
+            taskDao = taskDao,
+            chatDao = chatDao,
+            conversations = conversations,
+            registry = registry,
+            agentControlStore = agentControlStore,
+            resourceLocks = resourceLocks,
+            taskGraph = taskGraph,
+            eventBus = eventBus,
+            stopAgent = ::stopAgentInternal,
+            bumpGeneration = { nextTurnGeneration(it) },
+            clock = clock,
+        )
+    }
 
     val watchdog = OrchestrationWatchdog(
         orchDao = orchDao,
@@ -195,6 +216,8 @@ class OrchestrationCoordinator(
                 permissionProfile = nextPerm,
                 disabledToolGroups = override.disabledToolGroups ?: existing.disabledToolGroups,
                 mcpAccessPolicy = nextMcp,
+                commPolicy = override.commPolicy ?: existing.commPolicy,
+                configDirty = true,
             )
         }
     }
@@ -207,9 +230,14 @@ class OrchestrationCoordinator(
         orchDao.markOrgWorkersEstopped(rootConversationId, reason, now)
 
         val workers = orchDao.listAgents(rootConversationId).filter { it.depth > 0 }
-        for (worker in workers) {
-            resourceLocks.releaseAllForAgent(worker.conversationId)
-            stopAgentInternal(worker.conversationId)
+        workers.forEach { nextTurnGeneration(it.conversationId) }
+        coroutineScope {
+            workers.map { worker ->
+                async {
+                    runCatching { resourceLocks.releaseAllForAgent(worker.conversationId) }
+                    runCatching { stopAgentInternal(worker.conversationId) }
+                }
+            }.awaitAll()
         }
         val org = checkNotNull(orchDao.getOrg(rootConversationId))
         eventBus.publish(
@@ -251,48 +279,18 @@ class OrchestrationCoordinator(
         groupId: String,
         reason: String? = "Scoped Group E-Stop",
     ): Int {
-        val now = clock()
         ensureOrg(rootConversationId)
-        val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
-        check(group.rootConversationId == rootConversationId) { "Group does not belong to this organization" }
-        val affected = orchDao.setGroupWorkersState(groupId, OrchAgentLifecycleState.ESTOPPED.name, reason, now)
-        val memberIds = orchDao.listGroupMemberIds(groupId)
-        for (memberId in memberIds) {
-            val agent = orchDao.getAgent(memberId) ?: continue
-            if (agent.depth > 0) {
-                resourceLocks.releaseAllForAgent(memberId)
-                stopAgentInternal(memberId)
-            }
-        }
-        eventBus.publish(
-            rootConversationId = rootConversationId,
-            eventType = OrchEventType.ESTOP_TRIGGERED,
-            actorAgentId = rootConversationId,
-            groupId = groupId,
-            payloadJson = """{"group_id":"$groupId","affected_agents":$affected,"reason":"${reason.orEmpty().replace("\"", "\\\"")}"}""",
-        )
-        return affected
+        return lifecycleHelper.triggerGroupEstop(rootConversationId, groupId, reason)
     }
 
-    suspend fun resumeGroup(rootConversationId: String, groupId: String): Int {
-        val now = clock()
-        val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
-        check(group.rootConversationId == rootConversationId) { "Group does not belong to this organization" }
-        val resumed = orchDao.setGroupWorkersState(groupId, OrchAgentLifecycleState.IDLE.name, null, now)
-        eventBus.publish(
-            rootConversationId = rootConversationId,
-            eventType = OrchEventType.ORG_RESUMED,
-            actorAgentId = rootConversationId,
-            groupId = groupId,
-            payloadJson = """{"group_id":"$groupId","resumed_agents":$resumed}""",
-        )
-        return resumed
-    }
+    suspend fun resumeGroup(rootConversationId: String, groupId: String): Int =
+        lifecycleHelper.resumeGroup(rootConversationId, groupId)
 
     data class DeletedGroupResult(
         val groupId: String,
         val deleted: Boolean,
-        val deletedAgentIds: List<String>,
+        val dryRun: Boolean = false,
+        val deletedAgentIds: List<String> = emptyList(),
         val deletedTasks: Int = 0,
         val deletedArtifacts: Int = 0,
         val deletedSubscriptions: Int = 0,
@@ -305,49 +303,69 @@ class OrchestrationCoordinator(
         groupId: String,
         deleteAgents: Boolean = false,
         purge: Boolean = deleteAgents,
-    ): DeletedGroupResult {
-        val caller = checkNotNull(orchDao.getAgent(callerAgentId)) { "Unknown caller agent '$callerAgentId'" }
-        val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
-        check(group.rootConversationId == rootConversationId && caller.rootConversationId == rootConversationId) {
-            "Cross-organization group deletion denied"
+        dryRun: Boolean = false,
+        purgeOrphaned: Boolean = false,
+    ): DeletedGroupResult = lifecycleHelper.deleteGroup(
+        rootConversationId, callerAgentId, groupId, deleteAgents, purge, dryRun, purgeOrphaned,
+    )
+
+    suspend fun deleteAgent(
+        rootConversationId: String,
+        callerAgentId: String,
+        targetAgentId: String,
+        force: Boolean = false,
+    ): AgentDeleteResult = lifecycleHelper.deleteAgent(rootConversationId, callerAgentId, targetAgentId, force)
+
+    suspend fun deleteOrganization(rootConversationId: String): OrgDeleteResult =
+        lifecycleHelper.deleteOrganization(rootConversationId)
+
+    suspend fun purgeOrphanedMessages(rootConversationId: String): Int =
+        lifecycleHelper.purgeOrphanedMessages(rootConversationId)
+
+    suspend fun resolveAgentError(agent: OrchAgentEntity): Pair<String?, String?> =
+        lifecycleHelper.resolveAgentError(agent)
+
+    suspend fun cancelAgent(
+        rootConversationId: String,
+        callerAgentId: String,
+        targetAgentId: String,
+        reason: String? = "Cancelled by supervisor",
+    ): Boolean {
+        val target = checkNotNull(orchDao.getAgent(targetAgentId)) { "Agent '$targetAgentId' not found" }
+        check(target.rootConversationId == rootConversationId) { "Cross-organization cancel denied" }
+        check(target.depth > 0) { "Cannot cancel Root agent via orch_agent_cancel" }
+        check(lifecycleHelper.isDescendantOrSelf(callerAgentId, targetAgentId)) {
+            "Authorization denied: '$callerAgentId' cannot cancel '${target.name}'"
         }
-        check(caller.depth == 0 || caller.canSpawn || group.leadAgentId == callerAgentId) {
-            "Caller '${caller.name}' is not authorized to delete group '${group.name}'"
+        nextTurnGeneration(targetAgentId)
+        stopAgentInternal(targetAgentId)
+        orchDao.setAgentState(targetAgentId, OrchAgentLifecycleState.STOPPED.name, reason, clock())
+        taskGraph.releaseAllAgentTasks(rootConversationId, targetAgentId, reason)
+        return true
+    }
+
+    suspend fun rerunAgent(
+        rootConversationId: String,
+        callerAgentId: String,
+        targetAgentId: String,
+        instruction: String? = null,
+    ): Boolean {
+        val target = checkNotNull(orchDao.getAgent(targetAgentId)) { "Agent '$targetAgentId' not found" }
+        val org = checkNotNull(orchDao.getOrg(rootConversationId)) { "Organization not found" }
+        check(target.rootConversationId == rootConversationId) { "Cross-organization rerun denied" }
+        check(!org.estopped) { "Organization is E-Stopped; resume before rerunning" }
+        check(target.lifecycleState != OrchAgentLifecycleState.ESTOPPED.name) {
+            "Agent '${target.name}' is E-Stopped; resume before rerunning"
         }
-        val memberIds = orchDao.listGroupMemberIds(groupId)
-        orchDao.deleteGroupMembers(groupId)
-        val deleted = orchDao.deleteGroup(groupId, rootConversationId) > 0
-        val deletedAgents = mutableListOf<String>()
-        if (deleteAgents) {
-            for (memberId in memberIds) {
-                val member = orchDao.getAgent(memberId) ?: continue
-                if (member.depth > 0) {
-                    stopAgentInternal(memberId)
-                    orchDao.deleteAgentGroupMemberships(memberId)
-                    if (orchDao.deleteNonRootAgent(memberId) > 0) {
-                        agentControlStore.remove(memberId)
-                        runCatching {
-                            conversations?.deleteConversation(memberId) ?: chatDao.deleteConversation(memberId)
-                        }
-                        deletedAgents += memberId
-                    }
-                }
-            }
+        check(lifecycleHelper.isDescendantOrSelf(callerAgentId, targetAgentId)) {
+            "Authorization denied: '$callerAgentId' cannot rerun '${target.name}'"
         }
-        var deletedTasks = 0; var deletedArtifacts = 0; var deletedSubs = 0; var deletedMsgs = 0
-        if (purge) {
-            deletedTasks += taskDao.deleteTasksByGroup(rootConversationId, groupId)
-            deletedArtifacts += taskDao.deleteArtifactsByGroup(rootConversationId, groupId)
-            deletedSubs += taskDao.deleteSubscriptionsByGroup(rootConversationId, groupId)
-            deletedMsgs += orchDao.deleteMessagesByGroup(rootConversationId, groupId)
-            if (deletedAgents.isNotEmpty()) {
-                deletedTasks += taskDao.deleteTasksByAgents(rootConversationId, deletedAgents)
-                deletedArtifacts += taskDao.deleteArtifactsByAuthors(rootConversationId, deletedAgents)
-                deletedSubs += taskDao.deleteSubscriptionsByAgents(rootConversationId, deletedAgents)
-                deletedMsgs += orchDao.deleteMessagesByAgents(rootConversationId, deletedAgents)
-            }
-        }
-        return DeletedGroupResult(groupId, deleted, deletedAgents, deletedTasks, deletedArtifacts, deletedSubs, deletedMsgs)
+        val prompt = instruction?.takeIf(String::isNotBlank)
+            ?: "[Supervisor Rerun] Resume your assigned task with your current context and updated configuration."
+        agentControlStore.clearError(targetAgentId)
+        agentControlStore.clearConfigDirty(targetAgentId)
+        launchTrackedWake(targetAgentId, prompt, urgent = false, expectedEstopEpoch = org.estopEpoch)
+        return true
     }
 
     // ── Dynamic Groups ──────────────────────────────────────────────────────────────────────
@@ -361,41 +379,9 @@ class OrchestrationCoordinator(
         budgetTokens: Long = 0L,
         initialMemberIds: List<String> = emptyList(),
     ): OrchGroupEntity {
-        require(name.isNotBlank()) { "Group name is required" }
         val org = ensureOrg(rootConversationId)
         check(!org.estopped) { "Organization is E-Stopped" }
-        val group = OrchGroupEntity(
-            id = UUID.randomUUID().toString(),
-            rootConversationId = rootConversationId,
-            name = name.trim(),
-            description = description.trim(),
-            leadAgentId = leadAgentId?.takeIf(String::isNotBlank),
-            budgetTokens = budgetTokens.coerceAtLeast(0L),
-            createdAt = clock(),
-        )
-        orchDao.insertGroup(group)
-        val members = (initialMemberIds + listOfNotNull(leadAgentId)).distinct()
-        for (memberId in members) {
-            val agent = checkNotNull(orchDao.getAgent(memberId)) { "Member agent '$memberId' not found" }
-            check(agent.rootConversationId == rootConversationId) { "Member belongs to another organization" }
-            orchDao.upsertGroupMember(
-                OrchGroupMemberEntity(
-                    groupId = group.id,
-                    agentId = memberId,
-                    rootConversationId = rootConversationId,
-                    memberRole = if (memberId == leadAgentId) "lead" else "member",
-                    joinedAt = clock(),
-                ),
-            )
-        }
-        eventBus.publish(
-            rootConversationId = rootConversationId,
-            eventType = OrchEventType.GROUP_UPDATED,
-            actorAgentId = actorAgentId,
-            groupId = group.id,
-            payloadJson = """{"action":"created","name":"${group.name}"}""",
-        )
-        return group
+        return lifecycleHelper.createGroup(rootConversationId, actorAgentId, name, description, leadAgentId, budgetTokens, initialMemberIds)
     }
 
     suspend fun addGroupMember(
@@ -404,30 +390,7 @@ class OrchestrationCoordinator(
         groupId: String,
         agentId: String,
         memberRole: String = "member",
-    ) {
-        val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
-        check(group.rootConversationId == rootConversationId) { "Group belongs to another organization" }
-        val agent = checkNotNull(orchDao.getAgent(agentId)) { "Agent '$agentId' not found" }
-        check(agent.rootConversationId == rootConversationId) { "Agent belongs to another organization" }
-        orchDao.upsertGroupMember(
-            OrchGroupMemberEntity(
-                groupId = groupId,
-                agentId = agentId,
-                rootConversationId = rootConversationId,
-                memberRole = memberRole,
-                joinedAt = clock(),
-            ),
-        )
-        if (memberRole == "lead") orchDao.updateGroupLead(groupId, agentId)
-        eventBus.publish(
-            rootConversationId = rootConversationId,
-            eventType = OrchEventType.GROUP_UPDATED,
-            actorAgentId = actorAgentId,
-            targetAgentId = agentId,
-            groupId = groupId,
-            payloadJson = """{"action":"member_added","role":"$memberRole"}""",
-        )
-    }
+    ) = lifecycleHelper.addGroupMember(rootConversationId, actorAgentId, groupId, agentId, memberRole)
 
     // ── Hierarchical & Dynamic Agent Spawning ───────────────────────────────────────────────
 
@@ -642,10 +605,15 @@ class OrchestrationCoordinator(
         }
         var succeeded = false
         try {
+            agentControlStore.clearConfigDirty(agentId)
             orchDao.touchAgentHeartbeat(agentId, clock())
             succeeded = enqueueRuntimeMessage(agentId, wakeMessage, expectedEstopEpoch)
+            val estTokens = lifecycleHelper.estimateTurnTokens(agentId, wakeMessage)
+            recordUsage(agentId, tokenDelta = estTokens, turnDelta = 1)
             if (succeeded) {
-                recordUsage(agentId, tokenDelta = 0L, turnDelta = 1)
+                agentControlStore.clearError(agentId)
+            } else {
+                agentControlStore.recordError(agentId, "Agent turn failed during wake")
             }
             return succeeded
         } finally {
@@ -677,14 +645,28 @@ class OrchestrationCoordinator(
         val org = orchDao.getOrg(agent.rootConversationId) ?: return false
         if (org.estopped || org.estopEpoch != expectedEstopEpoch) return false
         if (agent.lifecycleState == OrchAgentLifecycleState.ESTOPPED.name) return false
-        // Dispatch wake asynchronously so orch_send_message returns immediately after durable persistence.
-        scope.launch {
+        // Dispatch wake asynchronously (tracked in activeJobs so E-Stop/cancel stops it immediately).
+        launchTrackedWake(agentId, formattedMessage, urgent, expectedEstopEpoch)
+        return true
+    }
+
+    private fun launchTrackedWake(
+        agentId: String,
+        message: String,
+        urgent: Boolean,
+        expectedEstopEpoch: Long,
+    ) {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             if (urgent && registry.get(agentId)?.generating?.value == true) {
                 stopAgentInternal(agentId)
             }
-            wakeAgentForEvent(agentId, formattedMessage, expectedEstopEpoch)
+            wakeAgentForEvent(agentId, message, expectedEstopEpoch)
         }
-        return true
+        activeJobs.getAndUpdate { it + (agentId to job) }
+        job.invokeOnCompletion {
+            activeJobs.update { current -> if (current[agentId] === job) current - agentId else current }
+        }
+        job.start()
     }
 
     private fun launchManagedTurn(
@@ -717,12 +699,18 @@ class OrchestrationCoordinator(
                             requestKind = "orchestration",
                             contextOverride = childCtx,
                         )
-                        recordUsage(childChat.id, tokenDelta = 0L, turnDelta = 1)
+                        agentControlStore.clearConfigDirty(childChat.id)
+                        val estTokens = lifecycleHelper.estimateTurnTokens(childChat.id, task)
+                        recordUsage(childChat.id, tokenDelta = estTokens, turnDelta = 1)
                         when (result) {
-                            is TaskExecutionEngine.Result.Success -> finalState = OrchAgentLifecycleState.IDLE
+                            is TaskExecutionEngine.Result.Success -> {
+                                finalState = OrchAgentLifecycleState.IDLE
+                                agentControlStore.clearError(childChat.id)
+                            }
                             is TaskExecutionEngine.Result.Failure -> {
                                 finalState = OrchAgentLifecycleState.FAILED
                                 failureText = result.reason
+                                agentControlStore.recordError(childChat.id, result.reason)
                             }
                             is TaskExecutionEngine.Result.Busy -> finalState = OrchAgentLifecycleState.IDLE
                         }

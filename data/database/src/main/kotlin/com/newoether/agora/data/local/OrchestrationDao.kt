@@ -296,4 +296,39 @@ interface OrchestrationDao {
         """
     )
     suspend fun countRecentSentMessages(rootId: String, fromAgentId: String, since: Long): Int
+
+    @Query("SELECT COUNT(*) FROM orch_messages WHERE toAgentId = :agentId AND deliveryState NOT IN ('ACKED', 'DEAD_LETTER')")
+    suspend fun countUndeliveredMessages(agentId: String): Int
+
+    @Query("SELECT COUNT(*) FROM orch_messages WHERE rootConversationId = :rootId AND toGroupId = :groupId")
+    suspend fun countMessagesByGroup(rootId: String, groupId: String): Int
+
+    @Query("SELECT COUNT(*) FROM orch_messages WHERE rootConversationId = :rootId AND (fromAgentId IN (:agentIds) OR toAgentId IN (:agentIds))")
+    suspend fun countMessagesByAgents(rootId: String, agentIds: List<String>): Int
+
+    @Query(
+        """
+        DELETE FROM orch_messages
+        WHERE rootConversationId = :rootId
+            AND fromAgentId NOT IN (SELECT conversationId FROM orch_agents WHERE rootConversationId = :rootId)
+            AND toAgentId NOT IN (SELECT conversationId FROM orch_agents WHERE rootConversationId = :rootId)
+            AND (toGroupId IS NULL OR toGroupId NOT IN (SELECT id FROM orch_groups WHERE rootConversationId = :rootId))
+        """
+    )
+    suspend fun deleteOrphanedMessages(rootId: String): Int
+
+    @Query("DELETE FROM orch_group_members WHERE groupId IN (SELECT id FROM orch_groups WHERE rootConversationId = :rootId)")
+    suspend fun deleteAllGroupMembersForOrg(rootId: String): Int
+
+    @Query("DELETE FROM orch_groups WHERE rootConversationId = :rootId")
+    suspend fun deleteAllGroupsForOrg(rootId: String): Int
+
+    @Query("DELETE FROM orch_messages WHERE rootConversationId = :rootId")
+    suspend fun deleteAllMessagesForOrg(rootId: String): Int
+
+    @Query("DELETE FROM orch_agents WHERE rootConversationId = :rootId")
+    suspend fun deleteAllAgentsForOrg(rootId: String): Int
+
+    @Query("DELETE FROM orch_orgs WHERE rootConversationId = :rootId")
+    suspend fun deleteOrg(rootId: String): Int
 }

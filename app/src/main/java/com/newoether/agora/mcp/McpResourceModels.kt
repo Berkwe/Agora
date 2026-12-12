@@ -44,6 +44,7 @@ data class McpResourceSubscriptionConfig(
     val inAppNotification: Boolean = true,
     val systemNotification: Boolean = true,
     val autoAgentTurn: Boolean = false,
+    val targetConversationId: String? = null,
 )
 
 /** Emitted only when a subscribed MCP resource actually changes after the initial baseline read. */
@@ -57,4 +58,5 @@ data class McpResourceEvent(
     val inAppNotification: Boolean,
     val systemNotification: Boolean,
     val autoAgentTurn: Boolean,
+    val targetConversationId: String? = null,
 )

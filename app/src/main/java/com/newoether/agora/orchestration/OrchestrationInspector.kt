@@ -137,6 +137,18 @@ class OrchestrationInspector(
 
         val targetChat = chatDao.getConversation(targetAgentId)
         val control = agentControlStore?.get(targetAgentId)
+        val undeliveredCount = orchDao.countUndeliveredMessages(targetAgentId)
+        val errText = control?.lastErrorText
+            ?: target.sleepReason?.takeIf { target.lifecycleState == com.newoether.agora.model.OrchAgentLifecycleState.FAILED.name && it.isNotBlank() }
+            ?: if (target.lifecycleState == com.newoether.agora.model.OrchAgentLifecycleState.FAILED.name) {
+                historySnapshots.lastOrNull { it.status == "ERROR" || it.segments.any { seg -> seg.type == "error" } }
+                    ?.let { msg -> msg.segments.lastOrNull { it.type == "error" }?.content?.ifBlank { msg.text } ?: msg.text }
+                    ?.takeIf(String::isNotBlank)
+            } else null
+        val errCode = control?.lastErrorCode
+            ?: if (target.lifecycleState == com.newoether.agora.model.OrchAgentLifecycleState.FAILED.name) {
+                historySnapshots.lastOrNull()?.segments?.lastOrNull { !it.errorCode.isNullOrBlank() }?.errorCode
+            } else null
         return OrchInspectSnapshot(
             agentId = target.conversationId,
             rootConversationId = target.rootConversationId,
@@ -151,6 +163,11 @@ class OrchestrationInspector(
             effectivePermissionProfile = control?.permissionProfile?.name,
             disabledToolGroups = control?.disabledToolGroups?.sorted().orEmpty(),
             mcpEnabled = control?.mcpAccessPolicy?.enabled == true,
+            errorText = errText,
+            errorCode = errCode,
+            undeliveredMessages = undeliveredCount,
+            configDirty = control?.configDirty == true,
+            commPolicy = control?.commPolicy?.mode?.name,
             currentRunId = liveState?.currentRunId(),
             spentTokens = target.spentTokens,
             budgetTokens = target.budgetTokens,

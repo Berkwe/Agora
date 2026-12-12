@@ -37,7 +37,11 @@ class OrchestrationWaiter(
         taskId: String? = null,
         messageId: String? = null,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        callerAgentId: String? = null,
     ): WaitResult {
+        if (!callerAgentId.isNullOrBlank() && !agentId.isNullOrBlank() && callerAgentId == agentId) {
+            throw IllegalArgumentException("Self-wait denied: an agent cannot orch_wait on itself")
+        }
         val clampedTimeout = timeoutMs.coerceIn(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)
         val startedAt = clock()
         return when {
@@ -60,8 +64,8 @@ class OrchestrationWaiter(
         val finished = withTimeoutOrNull(timeoutMs) {
             while (true) {
                 val agent = orchDao.getAgent(agentId) ?: return@withTimeoutOrNull true
-                lastState = agent.lifecycleState
                 val liveRunning = registry.get(agentId)?.generating?.value == true
+                lastState = if (liveRunning) OrchAgentLifecycleState.RUNNING.name else agent.lifecycleState
                 if (!liveRunning && lastState != OrchAgentLifecycleState.RUNNING.name) {
                     return@withTimeoutOrNull true
                 }

@@ -31,7 +31,7 @@ class McpResourceSubscriptionManager(
     private val workDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
     private val onSystemNotify: (McpResourceEvent) -> Unit = {},
-    private val onAutoAgentTurn: suspend (McpResourceEvent) -> Unit = {},
+    @Volatile var onAutoAgentTurn: suspend (McpResourceEvent) -> Unit = {},
 ) {
     private data class SubKey(val serverId: String, val uri: String)
 
@@ -188,6 +188,7 @@ class McpResourceSubscriptionManager(
             inAppNotification = cfg.inAppNotification,
             systemNotification = cfg.systemNotification,
             autoAgentTurn = cfg.autoAgentTurn,
+            targetConversationId = cfg.targetConversationId,
         )
         if (cfg.inAppNotification) {
             _latestBanner.value = event

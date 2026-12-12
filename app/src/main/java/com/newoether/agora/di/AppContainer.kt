@@ -76,7 +76,7 @@ class AppContainer(
      *  The handler is the last line of defense: children launched directly on this scope
      *  (settings sync, scheduler, task runners) have no other parent to report to, and an
      *  uncaught exception here would otherwise kill the whole process. */
-    private val appScope = kotlinx.coroutines.CoroutineScope(
+    val appScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
             kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
                 com.newoether.agora.util.DebugLog.e("AppContainer", "Uncaught in appScope", e)
@@ -315,7 +315,11 @@ class AppContainer(
     }
 
     val mcpRegistry: McpRegistry by lazy {
-        McpRegistry(appContext, settingsRepository, appScope)
+        McpRegistry(appContext, settingsRepository, appScope).also { reg ->
+            reg.resourceSubscriptions.onAutoAgentTurn = { event ->
+                com.newoether.agora.mcp.McpResourceAutoTurnDispatcher(conversationRepository, settingsRepository, taskExecutionEngine, conversationExecutionCoordinator, automationExecutionGate).dispatch(event)
+            }
+        }
     }
 
     val mcpToolProvider: McpToolProvider by lazy {

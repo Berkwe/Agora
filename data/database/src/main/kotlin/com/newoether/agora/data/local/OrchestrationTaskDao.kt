@@ -243,4 +243,50 @@ interface OrchestrationTaskDao {
 
     @Query("DELETE FROM orch_subscriptions WHERE rootConversationId = :rootId AND subscriberAgentId IN (:agentIds)")
     suspend fun deleteSubscriptionsByAgents(rootId: String, agentIds: List<String>): Int
+
+    @Query("SELECT * FROM orch_tasks WHERE rootConversationId = :rootId AND (leaseOwnerId = :agentId OR assigneeAgentId = :agentId) AND status IN ('CLAIMED', 'IN_PROGRESS')")
+    suspend fun listActiveTasksByAgent(rootId: String, agentId: String): List<OrchTaskEntity>
+
+    @Query(
+        """
+        UPDATE orch_tasks
+        SET status = 'PENDING', assigneeAgentId = NULL, leaseOwnerId = NULL, leaseExpiresAt = NULL,
+            errorText = :reason, version = version + 1, updatedAt = :at
+        WHERE id = :taskId AND rootConversationId = :rootId AND status IN ('CLAIMED', 'IN_PROGRESS')
+        """
+    )
+    suspend fun releaseTaskLeaseCas(taskId: String, rootId: String, reason: String?, at: Long): Int
+
+    @Query("SELECT COUNT(*) FROM orch_tasks WHERE rootConversationId = :rootId AND groupId = :groupId")
+    suspend fun countTasksByGroup(rootId: String, groupId: String): Int
+
+    @Query("SELECT COUNT(*) FROM orch_tasks WHERE rootConversationId = :rootId AND (assigneeAgentId IN (:agentIds) OR createdByAgentId IN (:agentIds))")
+    suspend fun countTasksByAgents(rootId: String, agentIds: List<String>): Int
+
+    @Query("SELECT COUNT(*) FROM orch_artifacts WHERE rootConversationId = :rootId AND groupId = :groupId")
+    suspend fun countArtifactsByGroup(rootId: String, groupId: String): Int
+
+    @Query("SELECT COUNT(*) FROM orch_artifacts WHERE rootConversationId = :rootId AND authorAgentId IN (:agentIds)")
+    suspend fun countArtifactsByAuthors(rootId: String, agentIds: List<String>): Int
+
+    @Query("SELECT COUNT(*) FROM orch_subscriptions WHERE rootConversationId = :rootId AND filterGroupId = :groupId")
+    suspend fun countSubscriptionsByGroup(rootId: String, groupId: String): Int
+
+    @Query("SELECT COUNT(*) FROM orch_subscriptions WHERE rootConversationId = :rootId AND subscriberAgentId IN (:agentIds)")
+    suspend fun countSubscriptionsByAgents(rootId: String, agentIds: List<String>): Int
+
+    @Query("DELETE FROM orch_tasks WHERE rootConversationId = :rootId")
+    suspend fun deleteAllTasksForOrg(rootId: String): Int
+
+    @Query("DELETE FROM orch_artifacts WHERE rootConversationId = :rootId")
+    suspend fun deleteAllArtifactsForOrg(rootId: String): Int
+
+    @Query("DELETE FROM orch_subscriptions WHERE rootConversationId = :rootId")
+    suspend fun deleteAllSubscriptionsForOrg(rootId: String): Int
+
+    @Query("DELETE FROM orch_resource_locks WHERE rootConversationId = :rootId")
+    suspend fun deleteAllResourceLocksForOrg(rootId: String): Int
+
+    @Query("DELETE FROM orch_events WHERE rootConversationId = :rootId")
+    suspend fun deleteAllEventsForOrg(rootId: String): Int
 }
