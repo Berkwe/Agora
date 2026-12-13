@@ -3,6 +3,9 @@ package com.newoether.agora.viewmodel
 import android.app.Application
 import android.content.Context
 import com.newoether.agora.R
+import com.newoether.agora.model.MessageSource
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 import com.newoether.agora.api.local.LocalProvider
 import com.newoether.agora.automation.ConversationExecutionCoordinator
 import com.newoether.agora.data.MemoryManager
@@ -35,8 +38,8 @@ import java.io.File
 class ChatRuntime(
     application: Application,
     appContext: Context,
-    conversations: ConversationRepository,
-    settings: SettingsRepository,
+    private val conversations: ConversationRepository,
+    private val settings: SettingsRepository,
     memoryManager: MemoryManager,
     skillManager: SkillManager,
     sandboxFactory: SandboxManagerFactory?,
@@ -45,7 +48,7 @@ class ChatRuntime(
     internal val onConversationOpened: (String) -> Unit,
     onConversationIdle: (String) -> Unit,
     onConfirmShellCommand: suspend (String, String, String?, ShellActionDetail?, String) -> Boolean,
-    registry: ConversationStateRegistry,
+    private val registry: ConversationStateRegistry,
     providerRegistry: ProviderRegistry,
     localProvider: LocalProvider,
     executionCoordinator: ConversationExecutionCoordinator,
@@ -113,6 +116,43 @@ class ChatRuntime(
 
     internal suspend fun enqueueSubagentMessage(id: String, text: String, context: GenerationContext): String =
         subagentMessageQueue.enqueue(id, text, context)
+
+    /**
+     * If [conversationId] is currently generating (e.g. Root running shell tools or orch_wait),
+     * enqueues [text] directly into its live guidance queue so GenerationManager delivers it
+     * immediately at the next tool-round boundary instead of dropping it with Result.Busy.
+     * Returns true if queued into a live turn, false if the conversation is idle.
+     */
+    internal suspend fun enqueueIncomingIfBusy(
+        conversationId: String,
+        text: String,
+        source: MessageSource = MessageSource(MessageSource.Kind.ORCHESTRATION),
+    ): Boolean {
+        val state = registry.get(conversationId) ?: return false
+        if (!state.generating.value && !registry.isActive(conversationId)) return false
+        val chat = conversations.getConversation(conversationId) ?: return false
+        val modelId = chat.modelId?.takeIf(String::isNotBlank) ?: settings.selectedModel.value
+        if (modelId.isBlank()) return false
+        val queuedId = UUID.randomUUID().toString()
+        val runId = UUID.randomUUID().toString()
+        val snapshot = requestBuilder.captureAdmissionSnapshot(conversationId, runId, modelId)
+        val queued = QueuedSend(
+            id = queuedId,
+            text = text,
+            modelId = snapshot.selectedModelId,
+            attachments = emptyList(),
+            runId = runId,
+            source = source,
+            generationSnapshot = snapshot,
+        )
+        state.queueMutationMutex.withLock {
+            state.enqueueSend(queued)
+        }
+        if (!state.generating.value) {
+            state.onQueueDrainRequested?.invoke(state)
+        }
+        return true
+    }
 
     internal val messageGeneration: MessageGenerationController by lazy {
         MessageGenerationController(

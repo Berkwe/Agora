@@ -18,6 +18,7 @@ class McpResourceAutoTurnDispatcher(
     private val coordinator: ConversationExecutionCoordinator,
     private val gate: AutomationExecutionGate,
     private val activeConversationIdProvider: () -> String? = { null },
+    private val enqueueIfBusy: suspend (conversationId: String, text: String) -> Boolean = { _, _ -> false },
 ) {
     suspend fun dispatch(event: McpResourceEvent) {
         if (!event.autoAgentTurn) return
@@ -26,6 +27,7 @@ class McpResourceAutoTurnDispatcher(
         val modelId = targetChat.modelId?.takeIf(String::isNotBlank)
             ?: settings.selectedModel.value
         val prompt = buildEventPrompt(event)
+        if (runCatching { enqueueIfBusy(targetId, prompt) }.getOrDefault(false)) return
         val contextOverride = GenerationContext(
             conversationId = targetId,
             mcpToolsEnabled = settings.mcpToolsEnabled.value,

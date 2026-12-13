@@ -320,7 +320,7 @@ class AppContainer(
     val mcpRegistry: McpRegistry by lazy {
         McpRegistry(appContext, settingsRepository, appScope).also { reg ->
             reg.resourceSubscriptions.onAutoAgentTurn = { event ->
-                com.newoether.agora.mcp.McpResourceAutoTurnDispatcher(conversationRepository, settingsRepository, taskExecutionEngine, conversationExecutionCoordinator, automationExecutionGate).dispatch(event)
+                com.newoether.agora.mcp.McpResourceAutoTurnDispatcher(conversationRepository, settingsRepository, taskExecutionEngine, conversationExecutionCoordinator, automationExecutionGate, enqueueIfBusy = { id, text -> chatRuntime.enqueueIncomingIfBusy(id, text) }).dispatch(event)
             }
         }
     }
@@ -451,6 +451,7 @@ class AppContainer(
             isUnlimitedBudgetMode = { orchestrationSettings.unlimitedBudgetMode.value },
             enqueueRuntimeMessage = { agentId, text, _ ->
                 runCatching {
+                    if (chatRuntime.enqueueIncomingIfBusy(agentId, text)) return@runCatching true
                     val modelId = conversationRepository.getConversation(agentId)?.modelId
                         ?: settingsRepository.selectedModel.value
                     val agent = database.orchestrationDao().getAgent(agentId)

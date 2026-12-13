@@ -11,8 +11,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Bounded wait helper for `orch_wait`: waits until an agent finishes its turn, a task reaches
- * a terminal state, or a message is acknowledged, returning a structured status on completion
- * or timeout so callers never need to poll in a loop.
+ * a terminal state, or a message is acknowledged, returning a structured status on completion,
+ * incoming interruption, or timeout so callers never stay blind while messages/events arrive.
  */
 class OrchestrationWaiter(
     private val orchDao: OrchestrationDao,
@@ -47,12 +47,18 @@ class OrchestrationWaiter(
         val clampedTimeout = timeoutMs.coerceIn(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)
         val startedAt = clock()
         return when {
-            !agentId.isNullOrBlank() -> waitForAgent(rootConversationId, agentId, clampedTimeout, startedAt)
+            !agentId.isNullOrBlank() -> waitForAgent(rootConversationId, agentId, callerAgentId, clampedTimeout, startedAt)
             !groupId.isNullOrBlank() -> waitForGroup(rootConversationId, groupId, waitMode, callerAgentId, clampedTimeout, startedAt)
-            !taskId.isNullOrBlank() -> waitForTask(rootConversationId, taskId, clampedTimeout, startedAt)
-            !messageId.isNullOrBlank() -> waitForMessage(rootConversationId, messageId, clampedTimeout, startedAt)
+            !taskId.isNullOrBlank() -> waitForTask(rootConversationId, taskId, callerAgentId, clampedTimeout, startedAt)
+            !messageId.isNullOrBlank() -> waitForMessage(rootConversationId, messageId, callerAgentId, clampedTimeout, startedAt)
             else -> throw IllegalArgumentException("Provide one of agent_id, group_id, task_id, or message_id")
         }
+    }
+
+    private suspend fun hasIncomingInterruption(callerAgentId: String?): Boolean {
+        if (callerAgentId.isNullOrBlank()) return false
+        if (registry.get(callerAgentId)?.queuedSends?.value?.isNotEmpty() == true) return true
+        return orchDao.countUndeliveredMessages(callerAgentId) > 0
     }
 
     private suspend fun waitForGroup(
@@ -68,8 +74,14 @@ class OrchestrationWaiter(
         val waitAll = waitMode.equals("all", ignoreCase = true)
         var finishedIds: List<String> = emptyList()
         var lastSummary = "RUNNING"
+        var interrupted = false
         val done = withTimeoutOrNull(timeoutMs) {
             while (true) {
+                if (hasIncomingInterruption(callerAgentId)) {
+                    interrupted = true
+                    lastSummary = "INTERRUPTED"
+                    return@withTimeoutOrNull true
+                }
                 val memberIds = orchDao.listGroupMemberIds(groupId).filter { it != callerAgentId }
                 val workers = memberIds.mapNotNull { orchDao.getAgent(it) }.filter { it.depth > 0 }
                 if (workers.isEmpty()) {
@@ -99,10 +111,14 @@ class OrchestrationWaiter(
             completed = done,
             timedOut = !done,
             targetType = "group",
-            targetId = if (!waitAll && finishedIds.isNotEmpty()) finishedIds.first() else groupId,
+            targetId = if (!interrupted && !waitAll && finishedIds.isNotEmpty()) finishedIds.first() else groupId,
             status = lastSummary,
-            targetSucceeded = if (!done) null else true,
-            waitReason = if (done) "condition_met" else "group_still_running",
+            targetSucceeded = if (!done || interrupted) null else true,
+            waitReason = when {
+                interrupted -> REASON_INCOMING
+                done -> "condition_met"
+                else -> "group_still_running"
+            },
             elapsedMs = elapsed,
         )
     }
@@ -110,14 +126,21 @@ class OrchestrationWaiter(
     private suspend fun waitForAgent(
         rootConversationId: String,
         agentId: String,
+        callerAgentId: String?,
         timeoutMs: Long,
         startedAt: Long,
     ): WaitResult {
         val initial = checkNotNull(orchDao.getAgent(agentId)) { "Agent '$agentId' not found" }
         check(initial.rootConversationId == rootConversationId) { "Cross-organization wait denied" }
         var lastState = initial.lifecycleState
+        var interrupted = false
         val finished = withTimeoutOrNull(timeoutMs) {
             while (true) {
+                if (hasIncomingInterruption(callerAgentId)) {
+                    interrupted = true
+                    lastState = "INTERRUPTED"
+                    return@withTimeoutOrNull true
+                }
                 val agent = orchDao.getAgent(agentId) ?: return@withTimeoutOrNull true
                 val liveRunning = registry.get(agentId)?.generating?.value == true
                 lastState = if (liveRunning) OrchAgentLifecycleState.RUNNING.name else agent.lifecycleState
@@ -135,8 +158,12 @@ class OrchestrationWaiter(
             targetType = "agent",
             targetId = agentId,
             status = lastState,
-            targetSucceeded = if (!finished) null else lastState !in setOf(OrchAgentLifecycleState.FAILED.name, OrchAgentLifecycleState.ESTOPPED.name),
-            waitReason = if (finished) "condition_met" else "agent_still_running",
+            targetSucceeded = if (!finished || interrupted) null else lastState !in setOf(OrchAgentLifecycleState.FAILED.name, OrchAgentLifecycleState.ESTOPPED.name),
+            waitReason = when {
+                interrupted -> REASON_INCOMING
+                finished -> "condition_met"
+                else -> "agent_still_running"
+            },
             elapsedMs = elapsed,
         )
     }
@@ -144,14 +171,21 @@ class OrchestrationWaiter(
     private suspend fun waitForTask(
         rootConversationId: String,
         taskId: String,
+        callerAgentId: String?,
         timeoutMs: Long,
         startedAt: Long,
     ): WaitResult {
         val initial = checkNotNull(taskDao.getTask(taskId)) { "Task '$taskId' not found" }
         check(initial.rootConversationId == rootConversationId) { "Cross-organization wait denied" }
         var lastStatus = initial.status
+        var interrupted = false
         val finished = withTimeoutOrNull(timeoutMs) {
             while (true) {
+                if (hasIncomingInterruption(callerAgentId)) {
+                    interrupted = true
+                    lastStatus = "INTERRUPTED"
+                    return@withTimeoutOrNull true
+                }
                 val task = taskDao.getTask(taskId) ?: return@withTimeoutOrNull true
                 lastStatus = task.status
                 if (lastStatus in TERMINAL_TASK_STATES) return@withTimeoutOrNull true
@@ -166,8 +200,12 @@ class OrchestrationWaiter(
             targetType = "task",
             targetId = taskId,
             status = lastStatus,
-            targetSucceeded = if (!finished) null else lastStatus == OrchTaskStatus.COMPLETED.name,
-            waitReason = if (finished) "condition_met" else "task_not_terminal ($lastStatus)",
+            targetSucceeded = if (!finished || interrupted) null else lastStatus == OrchTaskStatus.COMPLETED.name,
+            waitReason = when {
+                interrupted -> REASON_INCOMING
+                finished -> "condition_met"
+                else -> "task_not_terminal ($lastStatus)"
+            },
             elapsedMs = elapsed,
         )
     }
@@ -175,14 +213,21 @@ class OrchestrationWaiter(
     private suspend fun waitForMessage(
         rootConversationId: String,
         messageId: String,
+        callerAgentId: String?,
         timeoutMs: Long,
         startedAt: Long,
     ): WaitResult {
         val initial = checkNotNull(orchDao.getMessage(messageId)) { "Message '$messageId' not found" }
         check(initial.rootConversationId == rootConversationId) { "Cross-organization wait denied" }
         var lastState = initial.deliveryState
+        var interrupted = false
         val finished = withTimeoutOrNull(timeoutMs) {
             while (true) {
+                if (hasIncomingInterruption(callerAgentId)) {
+                    interrupted = true
+                    lastState = "INTERRUPTED"
+                    return@withTimeoutOrNull true
+                }
                 val msg = orchDao.getMessage(messageId) ?: return@withTimeoutOrNull true
                 lastState = msg.deliveryState
                 if (lastState in TERMINAL_MESSAGE_STATES) return@withTimeoutOrNull true
@@ -197,8 +242,12 @@ class OrchestrationWaiter(
             targetType = "message",
             targetId = messageId,
             status = lastState,
-            targetSucceeded = if (!finished) null else lastState == OrchMessageDeliveryState.ACKED.name,
-            waitReason = if (finished) "condition_met" else "message_not_acked ($lastState)",
+            targetSucceeded = if (!finished || interrupted) null else lastState == OrchMessageDeliveryState.ACKED.name,
+            waitReason = when {
+                interrupted -> REASON_INCOMING
+                finished -> "condition_met"
+                else -> "message_not_acked ($lastState)"
+            },
             elapsedMs = elapsed,
         )
     }
@@ -207,6 +256,7 @@ class OrchestrationWaiter(
         const val MIN_TIMEOUT_MS = 200L
         const val DEFAULT_TIMEOUT_MS = 15_000L
         const val MAX_TIMEOUT_MS = 60_000L
+        const val REASON_INCOMING = "incoming_message_or_event"
         private const val POLL_INTERVAL_MS = 250L
         private val TERMINAL_TASK_STATES = setOf(
             OrchTaskStatus.COMPLETED.name,
