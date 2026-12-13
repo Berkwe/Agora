@@ -109,7 +109,7 @@ class OrchestrationCoordinator(
         registry = registry,
         eventBus = eventBus,
         stopAndAwait = ::stopAgentInternal,
-        enqueueSteerInput = ::wakeAgentForEvent,
+        enqueueSteerInput = { id, text, epoch -> launchTrackedWake(id, text, urgent = false, expectedEstopEpoch = epoch); true },
     )
 
     val inspector = OrchestrationInspector(orchDao, chatDao, registry, agentControlStore, ::isUnlimitedBudget)
@@ -216,9 +216,7 @@ class OrchestrationCoordinator(
             val nextMcp = (override.mcpAccessPolicy ?: existing.mcpAccessPolicy)?.let {
                 AgentMcpPolicy.restrictByParent(parentMcp, it)
             }
-            val nextPerm = (override.permissionProfile ?: existing.permissionProfile)?.let {
-                AgentPermissionProfile.restrictByParent(actorCtx.permissionProfile, it)
-            }
+            val nextPerm = override.permissionProfile ?: existing.permissionProfile ?: AgentPermissionProfile.FULL_ACCESS
             existing.copy(
                 modelId = override.modelId ?: existing.modelId,
                 thinkingLevel = override.thinkingLevel ?: existing.thinkingLevel,
@@ -226,6 +224,7 @@ class OrchestrationCoordinator(
                 disabledToolGroups = override.disabledToolGroups ?: existing.disabledToolGroups,
                 mcpAccessPolicy = nextMcp,
                 commPolicy = override.commPolicy ?: existing.commPolicy,
+                resultArtifactKey = override.resultArtifactKey ?: existing.resultArtifactKey,
                 configDirty = true,
             )
         }
@@ -283,11 +282,7 @@ class OrchestrationCoordinator(
         return org.estopEpoch
     }
 
-    suspend fun triggerGroupEstop(
-        rootConversationId: String,
-        groupId: String,
-        reason: String? = "Scoped Group E-Stop",
-    ): Int {
+    suspend fun triggerGroupEstop(rootConversationId: String, groupId: String, reason: String? = "Scoped Group E-Stop"): Int {
         ensureOrg(rootConversationId)
         return lifecycleHelper.triggerGroupEstop(rootConversationId, groupId, reason)
     }
@@ -331,8 +326,8 @@ class OrchestrationCoordinator(
     suspend fun purgeOrphanedMessages(rootConversationId: String): Int =
         lifecycleHelper.purgeOrphanedMessages(rootConversationId)
 
-    suspend fun resolveAgentError(agent: OrchAgentEntity): Pair<String?, String?> =
-        lifecycleHelper.resolveAgentError(agent)
+    suspend fun resolveAgentError(agent: OrchAgentEntity): Pair<String?, String?> = lifecycleHelper.resolveAgentError(agent)
+    internal suspend fun resolveLastToolActivity(agentId: String) = lifecycleHelper.resolveLastToolActivity(agentId)
 
     suspend fun cancelAgent(
         rootConversationId: String,
@@ -393,13 +388,8 @@ class OrchestrationCoordinator(
         return lifecycleHelper.createGroup(rootConversationId, actorAgentId, name, description, leadAgentId, budgetTokens, initialMemberIds)
     }
 
-    suspend fun addGroupMember(
-        rootConversationId: String,
-        actorAgentId: String,
-        groupId: String,
-        agentId: String,
-        memberRole: String = "member",
-    ) = lifecycleHelper.addGroupMember(rootConversationId, actorAgentId, groupId, agentId, memberRole)
+    suspend fun addGroupMember(rootConversationId: String, actorAgentId: String, groupId: String, agentId: String, memberRole: String = "member") =
+        lifecycleHelper.addGroupMember(rootConversationId, actorAgentId, groupId, agentId, memberRole)
 
     // ── Hierarchical & Dynamic Agent Spawning ───────────────────────────────────────────────
 
@@ -492,14 +482,12 @@ class OrchestrationCoordinator(
             payloadJson = """{"name":"${childAgent.name}","role":"${childAgent.role}","depth":${childAgent.depth}}""",
         )
 
-        val baseParentCtx = parentContext ?: GenerationContext()
+        val baseParentCtx = parentContext
         val parentMcp = baseParentCtx.mcpAccessPolicy ?: AgentMcpPolicy(enabled = baseParentCtx.mcpToolsEnabled)
         val effectiveMcp = controlOverride?.mcpAccessPolicy?.let {
             AgentMcpPolicy.restrictByParent(parentMcp, it)
         } ?: AgentMcpPolicy.DISABLED
-        val effectivePerm = controlOverride?.permissionProfile?.let {
-            AgentPermissionProfile.restrictByParent(baseParentCtx.permissionProfile, it)
-        } ?: baseParentCtx.permissionProfile
+        val effectivePerm = controlOverride?.permissionProfile ?: AgentPermissionProfile.FULL_ACCESS
         val effectiveDisabled = controlOverride?.disabledToolGroups?.let {
             baseParentCtx.disabledToolGroups + it
         } ?: baseParentCtx.disabledToolGroups
@@ -511,6 +499,8 @@ class OrchestrationCoordinator(
                 permissionProfile = effectivePerm,
                 disabledToolGroups = effectiveDisabled,
                 mcpAccessPolicy = effectiveMcp,
+                commPolicy = controlOverride?.commPolicy,
+                resultArtifactKey = controlOverride?.resultArtifactKey,
             ),
         )
         if (launchNow && engine != null) {
@@ -726,6 +716,9 @@ class OrchestrationCoordinator(
                             is TaskExecutionEngine.Result.Success -> {
                                 finalState = OrchAgentLifecycleState.IDLE
                                 agentControlStore.clearError(childChat.id)
+                                agentControlStore.get(childChat.id)?.resultArtifactKey?.let { key ->
+                                    lifecycleHelper.saveAutoResultArtifact(childAgent.rootConversationId, childChat.id, key)
+                                }
                             }
                             is TaskExecutionEngine.Result.Failure -> {
                                 finalState = OrchAgentLifecycleState.FAILED
@@ -756,6 +749,9 @@ class OrchestrationCoordinator(
                     }
                     if (isCurrentTurnGeneration(childChat.id, turnGen)) {
                         resourceLocks.releaseAllForAgent(childChat.id)
+                        if (finalState == OrchAgentLifecycleState.FAILED || finalState == OrchAgentLifecycleState.STOPPED) {
+                            runCatching { taskGraph.releaseAllAgentTasks(childAgent.rootConversationId, childChat.id, failureText ?: finalState.name) }
+                        }
                     }
                     eventBus.publish(
                         rootConversationId = childAgent.rootConversationId,

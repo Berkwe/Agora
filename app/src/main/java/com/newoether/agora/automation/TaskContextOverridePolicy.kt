@@ -16,12 +16,10 @@ internal fun applyTaskContextOverrides(
     contextOverride: GenerationContext?,
     foregroundServiceManagedExternally: Boolean,
 ): GenerationAdmissionSnapshot {
-    val effectiveMcpPolicy = contextOverride?.mcpAccessPolicy?.let { requested ->
-        AgentMcpPolicy.restrictByParent(captured.context.mcpAccessPolicy, requested)
-    } ?: captured.context.mcpAccessPolicy
-    val effectivePermission = contextOverride?.permissionProfile?.let { requested ->
-        AgentPermissionProfile.restrictByParent(captured.context.permissionProfile, requested)
-    } ?: captured.context.permissionProfile
+    // contextOverride is already parent-validated by OrchestrationCoordinator / SubagentManager;
+    // do not clamp it against the child's default subagent policy captured in `captured.context`.
+    val effectiveMcpPolicy = contextOverride?.mcpAccessPolicy ?: captured.context.mcpAccessPolicy
+    val effectivePermission = contextOverride?.permissionProfile ?: captured.context.permissionProfile
     val effectiveThinking = contextOverride?.thinkingLevelOverride
         ?.takeIf(String::isNotBlank)
         ?: captured.context.thinkingLevelOverride

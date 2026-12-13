@@ -9,6 +9,9 @@ import com.newoether.agora.data.local.OrchestrationTaskDao
 import com.newoether.agora.data.repository.ConversationRepository
 import com.newoether.agora.model.OrchAgentLifecycleState
 import com.newoether.agora.model.OrchEventType
+import com.newoether.agora.model.MessageSegment
+import com.newoether.agora.model.MessageStatus
+import kotlinx.serialization.json.Json
 import com.newoether.agora.viewmodel.ConversationStateRegistry
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -204,6 +207,15 @@ internal class OrchestrationLifecycleHelper(
         return ((totalChars + 3) / 4).toLong().coerceAtLeast(1L)
     }
 
+    data class AgentLastToolActivity(
+        val toolName: String? = null,
+        val toolState: String? = null,
+        val toolAt: Long? = null,
+        val toolResult: String? = null,
+    )
+
+    private val segmentJson = Json { ignoreUnknownKeys = true }
+
     suspend fun resolveAgentError(agent: OrchAgentEntity): Pair<String?, String?> {
         val control = agentControlStore.get(agent.conversationId)
         var errText = control?.lastErrorText
@@ -216,12 +228,63 @@ internal class OrchestrationLifecycleHelper(
         ) {
             val lastMsg = runCatching { chatDao.getLastMessageForConversation(agent.conversationId) }.getOrNull()
             if (lastMsg != null) {
-                if (errText.isNullOrBlank() && lastMsg.text.isNotBlank()) {
-                    errText = lastMsg.text.take(400)
+                val segs = lastMsg.toolCallJson?.let { raw ->
+                    runCatching { segmentJson.decodeFromString<List<MessageSegment>>(raw) }.getOrNull()
+                }.orEmpty()
+                val errSeg = segs.lastOrNull { it.type == "error" || !it.errorCode.isNullOrBlank() }
+                if (errCode.isNullOrBlank()) errCode = errSeg?.errorCode
+                if (errText.isNullOrBlank()) {
+                    errText = errSeg?.content?.takeIf(String::isNotBlank)?.take(400)
+                        ?: if (lastMsg.status == MessageStatus.ERROR) lastMsg.text.takeIf(String::isNotBlank)?.take(400) else null
                 }
             }
         }
         return errText to errCode
+    }
+
+    suspend fun resolveLastToolActivity(agentId: String): AgentLastToolActivity {
+        val liveMsg = registry.get(agentId)?.streamingMessage?.value
+        val liveTool = liveMsg?.segments?.lastOrNull { it.type == "tool" }
+        if (liveTool != null) {
+            val res = liveTool.toolResult?.takeIf(String::isNotBlank)?.let {
+                OrchestrationPolicy.redactSensitive(it).text.take(300)
+            }
+            return AgentLastToolActivity(
+                toolName = liveTool.toolName,
+                toolState = liveTool.toolState,
+                toolAt = liveMsg.timestamp,
+                toolResult = res,
+            )
+        }
+        val lastMsg = runCatching { chatDao.getLastMessageForConversation(agentId) }.getOrNull() ?: return AgentLastToolActivity()
+        val segs = lastMsg.toolCallJson?.let { raw ->
+            runCatching { segmentJson.decodeFromString<List<MessageSegment>>(raw) }.getOrNull()
+        }.orEmpty()
+        val tool = segs.lastOrNull { it.type == "tool" } ?: return AgentLastToolActivity()
+        val res = tool.toolResult?.takeIf(String::isNotBlank)?.let {
+            OrchestrationPolicy.redactSensitive(it).text.take(300)
+        }
+        return AgentLastToolActivity(
+            toolName = tool.toolName,
+            toolState = tool.toolState,
+            toolAt = lastMsg.timestamp,
+            toolResult = res,
+        )
+    }
+
+    suspend fun saveAutoResultArtifact(rootId: String, agentId: String, artifactKey: String) {
+        val lastMsg = runCatching { chatDao.getLastMessageForConversation(agentId) }.getOrNull() ?: return
+        val content = lastMsg.text.trim()
+        if (content.isEmpty()) return
+        runCatching {
+            taskGraph.putArtifact(
+                rootConversationId = rootId,
+                authorAgentId = agentId,
+                key = artifactKey,
+                content = content,
+                summary = "Auto-saved turn result",
+            )
+        }
     }
 
     suspend fun purgeOrphanedMessages(rootConversationId: String): Int =
@@ -237,7 +300,9 @@ internal class OrchestrationLifecycleHelper(
         purgeOrphaned: Boolean = false,
     ): OrchestrationCoordinator.DeletedGroupResult {
         val caller = checkNotNull(orchDao.getAgent(callerAgentId)) { "Unknown caller agent '$callerAgentId'" }
-        val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
+        val group = orchDao.getGroup(groupId)
+            ?: if (dryRun) return OrchestrationCoordinator.DeletedGroupResult(groupId = groupId, deleted = false, dryRun = true)
+            else error("Group '$groupId' not found")
         check(group.rootConversationId == rootConversationId && caller.rootConversationId == rootConversationId) {
             "Cross-organization group deletion denied"
         }

@@ -60,6 +60,7 @@ class OrchestrationToolProvider(
                             "can_steer_descendants" to ToolProperty("boolean", "Allow steering its own subtree."),
                             "budget_tokens" to ToolProperty("integer", "Optional token budget cap."),
                             "max_turns" to ToolProperty("integer", "Optional max turn cap."),
+                            "result_artifact_key" to ToolProperty("string", "Optional artifact key; when set, final turn output is automatically saved as an artifact on success."),
                         ) + AgentPolicyArgParser.controlProperties,
                         required = listOf("name", "model_id", "task"),
                     ),
@@ -236,6 +237,8 @@ class OrchestrationToolProvider(
                     "Bounded wait for an agent turn to finish, a task to reach a terminal state, or a message to be acknowledged.",
                     mapOf(
                         "agent_id" to ToolProperty("string", "Optional agent ID to wait until idle/terminal."),
+                        "group_id" to ToolProperty("string", "Optional group ID to wait on non-root members (any or all)."),
+                        "wait_mode" to ToolProperty("string", "For group_id wait: any (default, returns on first finished member) or all."),
                         "task_id" to ToolProperty("string", "Optional task ID to wait until completed/failed/cancelled."),
                         "message_id" to ToolProperty("string", "Optional message ID to wait until acknowledged."),
                         "timeout_ms" to ToolProperty("integer", "Max wait in milliseconds (200..60000, default 15000)."),
@@ -380,14 +383,17 @@ class OrchestrationToolProvider(
             budgetTokens = optLong(args, "budget_tokens") ?: 0L,
             maxTurns = optInt(args, "max_turns") ?: 0,
             parentContext = ctx,
-            controlOverride = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false),
+            controlOverride = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false, allowFullAccessForBackground = true),
         )
+        val ctrl = coordinator.agentControlStore.get(child.conversationId)
         return buildJsonObject {
             put("agent_id", child.conversationId)
             put("name", child.name)
             put("role", child.role)
             put("depth", child.depth)
             put("status", child.lifecycleState)
+            ctrl?.permissionProfile?.let { put("effective_permission_profile", it.wireValue) }
+            ctrl?.resultArtifactKey?.let { put("result_artifact_key", it) }
         }.toString()
     }
 
@@ -397,7 +403,7 @@ class OrchestrationToolProvider(
         if (requestedModel != null && !ctx.subagentModelIds.isNullOrEmpty()) {
             require(requestedModel in ctx.subagentModelIds.orEmpty()) { "model_id '$requestedModel' is not allowed" }
         }
-        val override = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false)
+        val override = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false, allowFullAccessForBackground = true)
         val applied = coordinator.configureAgent(callerId, targetId, override, ctx)
         val rerun = optBool(args, "rerun") == true
         val rerunStarted = if (rerun) coordinator.rerunAgent(rootId, callerId, targetId, optStr(args, "instruction")) else false
@@ -408,7 +414,7 @@ class OrchestrationToolProvider(
             if (rerun) put("rerun_started", rerunStarted)
             applied.modelId?.let { put("model_id", it) }
             applied.thinkingLevel?.let { put("thinking_level", it) }
-            applied.permissionProfile?.let { put("permission_profile", it.wireValue) }
+            applied.permissionProfile?.let { put("permission_profile", it.wireValue); put("effective_permission_profile", it.wireValue) }
             applied.disabledToolGroups?.let { groups ->
                 put("disabled_tool_groups", buildJsonArray { groups.sorted().forEach { add(JsonPrimitive(it)) } })
             }
@@ -431,6 +437,7 @@ class OrchestrationToolProvider(
             put("agents", buildJsonArray {
                 agents.forEach { a ->
                     val (errText, errCode) = coordinator.resolveAgentError(a)
+                    val lastTool = coordinator.resolveLastToolActivity(a.conversationId)
                     val ctrl = coordinator.agentControlStore.get(a.conversationId)
                     val undelivered = coordinator.orchDao.countUndeliveredMessages(a.conversationId)
                     add(buildJsonObject {
@@ -447,6 +454,11 @@ class OrchestrationToolProvider(
                         put("undelivered_messages", undelivered)
                         put("config_dirty", ctrl?.configDirty == true)
                         ctrl?.commPolicy?.let { put("comm_policy", it.mode.name.lowercase()) }
+                        ctrl?.permissionProfile?.let { put("effective_permission_profile", it.wireValue) }
+                        lastTool.toolName?.let { put("last_tool_name", it) }
+                        lastTool.toolState?.let { put("last_tool_state", it) }
+                        lastTool.toolAt?.let { put("last_tool_at", it) }
+                        lastTool.toolResult?.let { put("last_tool_result", it) }
                         errText?.let { put("error_text", it) }
                         errCode?.let { put("error_code", it) }
                     })
@@ -526,6 +538,8 @@ class OrchestrationToolProvider(
         val res = coordinator.waiter.wait(
             rootConversationId = rootId,
             agentId = optStr(args, "agent_id"),
+            groupId = optStr(args, "group_id"),
+            waitMode = optStr(args, "wait_mode") ?: "any",
             taskId = optStr(args, "task_id"),
             messageId = optStr(args, "message_id"),
             timeoutMs = optLong(args, "timeout_ms") ?: 15_000L,

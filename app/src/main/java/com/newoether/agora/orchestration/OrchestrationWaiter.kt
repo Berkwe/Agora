@@ -34,6 +34,8 @@ class OrchestrationWaiter(
     suspend fun wait(
         rootConversationId: String,
         agentId: String? = null,
+        groupId: String? = null,
+        waitMode: String = "any",
         taskId: String? = null,
         messageId: String? = null,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
@@ -46,10 +48,63 @@ class OrchestrationWaiter(
         val startedAt = clock()
         return when {
             !agentId.isNullOrBlank() -> waitForAgent(rootConversationId, agentId, clampedTimeout, startedAt)
+            !groupId.isNullOrBlank() -> waitForGroup(rootConversationId, groupId, waitMode, callerAgentId, clampedTimeout, startedAt)
             !taskId.isNullOrBlank() -> waitForTask(rootConversationId, taskId, clampedTimeout, startedAt)
             !messageId.isNullOrBlank() -> waitForMessage(rootConversationId, messageId, clampedTimeout, startedAt)
-            else -> throw IllegalArgumentException("Provide one of agent_id, task_id, or message_id")
+            else -> throw IllegalArgumentException("Provide one of agent_id, group_id, task_id, or message_id")
         }
+    }
+
+    private suspend fun waitForGroup(
+        rootConversationId: String,
+        groupId: String,
+        waitMode: String,
+        callerAgentId: String?,
+        timeoutMs: Long,
+        startedAt: Long,
+    ): WaitResult {
+        val group = checkNotNull(orchDao.getGroup(groupId)) { "Group '$groupId' not found" }
+        check(group.rootConversationId == rootConversationId) { "Cross-organization wait denied" }
+        val waitAll = waitMode.equals("all", ignoreCase = true)
+        var finishedIds: List<String> = emptyList()
+        var lastSummary = "RUNNING"
+        val done = withTimeoutOrNull(timeoutMs) {
+            while (true) {
+                val memberIds = orchDao.listGroupMemberIds(groupId).filter { it != callerAgentId }
+                val workers = memberIds.mapNotNull { orchDao.getAgent(it) }.filter { it.depth > 0 }
+                if (workers.isEmpty()) {
+                    lastSummary = "EMPTY"
+                    return@withTimeoutOrNull true
+                }
+                val states = workers.map { w ->
+                    val live = registry.get(w.conversationId)?.generating?.value == true
+                    w.conversationId to (if (live) OrchAgentLifecycleState.RUNNING.name else w.lifecycleState)
+                }
+                val nonRunning = states.filter { (_, st) -> st != OrchAgentLifecycleState.RUNNING.name }
+                finishedIds = nonRunning.map { it.first }
+                lastSummary = if (waitAll) {
+                    "${nonRunning.size}/${workers.size}_FINISHED"
+                } else {
+                    nonRunning.firstOrNull()?.let { "${it.first}:${it.second}" } ?: "RUNNING"
+                }
+                if ((waitAll && nonRunning.size == workers.size) || (!waitAll && nonRunning.isNotEmpty())) {
+                    return@withTimeoutOrNull true
+                }
+                delay(POLL_INTERVAL_MS)
+            }
+            false
+        } == true
+        val elapsed = (clock() - startedAt).coerceAtLeast(0L)
+        return WaitResult(
+            completed = done,
+            timedOut = !done,
+            targetType = "group",
+            targetId = if (!waitAll && finishedIds.isNotEmpty()) finishedIds.first() else groupId,
+            status = lastSummary,
+            targetSucceeded = if (!done) null else true,
+            waitReason = if (done) "condition_met" else "group_still_running",
+            elapsedMs = elapsed,
+        )
     }
 
     private suspend fun waitForAgent(

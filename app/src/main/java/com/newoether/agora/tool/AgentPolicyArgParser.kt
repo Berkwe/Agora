@@ -44,14 +44,17 @@ internal object AgentPolicyArgParser {
         args: JsonObject,
         parentCtx: GenerationContext,
         defaultMcpEnabled: Boolean = false,
+        allowFullAccessForBackground: Boolean = false,
     ): AgentControlOverride {
         val modelId = (args["model_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(String::isNotBlank)
         val thinking = (args["thinking_level"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(String::isNotBlank)
         val requestedProfile = (args["permission_profile"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?.let(AgentPermissionProfile::fromWire)
-        val effectiveProfile = requestedProfile?.let {
-            AgentPermissionProfile.restrictByParent(parentCtx.permissionProfile, it)
+        val effectiveProfile = when {
+            allowFullAccessForBackground -> requestedProfile
+            else -> requestedProfile?.let { AgentPermissionProfile.restrictByParent(parentCtx.permissionProfile, it) }
         }
+        val resultArtifactKey = (args["result_artifact_key"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(String::isNotBlank)
         val disabledGroups = (args["disabled_tool_groups"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.takeIf(String::isNotBlank) }
             ?.toSet()
@@ -90,6 +93,7 @@ internal object AgentPolicyArgParser {
             disabledToolGroups = disabledGroups,
             mcpAccessPolicy = mcpPolicy,
             commPolicy = commPolicy,
+            resultArtifactKey = resultArtifactKey,
         )
     }
 

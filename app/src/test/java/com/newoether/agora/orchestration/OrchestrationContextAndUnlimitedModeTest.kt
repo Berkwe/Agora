@@ -12,7 +12,12 @@ import com.newoether.agora.model.RunEndReason
 import com.newoether.agora.model.RunStatus
 import com.newoether.agora.model.MessageStatus
 import com.newoether.agora.model.OrchAgentCapabilities
+import com.newoether.agora.model.AgentPermissionProfile
+import com.newoether.agora.model.MessageSegment
 import com.newoether.agora.model.OrchAgentLifecycleState
+import com.newoether.agora.model.OrchSteerMode
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.newoether.agora.model.OrchBudgetPolicy
 import com.newoether.agora.model.Participant
 import com.newoether.agora.viewmodel.ConversationStateRegistry
@@ -232,5 +237,82 @@ class OrchestrationContextAndUnlimitedModeTest {
         assertEquals("msg-4", snap.history.last().messageId)
         assertTrue(snap.history.first().text.contains("[REDACTED]"))
         assertFalse(snap.history.first().text.contains("sk-1234567890abcdef123456"))
+    }
+
+    @Test
+    fun orchestrationWorkerDefaultsToFullAccessAndErrorDoesNotLeakToolJson() = runBlocking {
+        val rootId = "root-perm"
+        db.chatDao().upsertConversation(ChatEntity(id = rootId, title = "Root", modelId = "gpt-5"))
+        coordinator.ensureOrg(rootId)
+        val group = coordinator.createGroup(rootId, rootId, name = "Pentest")
+
+        // Even when parentCtx has ASK_ON_WRITE, background orchestration worker defaults to FULL_ACCESS
+        val worker = coordinator.spawnAgent(
+            parentAgentId = rootId,
+            name = "pentester",
+            role = "tester",
+            modelId = "gpt-5",
+            task = "Run scan",
+            groupId = group.id,
+            parentContext = GenerationContext(conversationId = rootId, permissionProfile = AgentPermissionProfile.ASK_ON_WRITE),
+            launchNow = false,
+            controlOverride = AgentControlOverride(resultArtifactKey = "scan-out"),
+        )
+        val ctrl = coordinator.agentControlStore.get(worker.conversationId)
+        assertEquals(AgentPermissionProfile.FULL_ACCESS, ctrl?.permissionProfile)
+        assertEquals("scan-out", ctrl?.resultArtifactKey)
+
+        // Non-blocking steer returns immediately
+        val steerRes = coordinator.steerController.steer(rootId, worker.conversationId, "Focus on port 443", OrchSteerMode.SOFT_BOUNDARY)
+        assertTrue(steerRes.accepted)
+
+        // Group wait (any) completes immediately when worker is IDLE
+        val waitRes = coordinator.waiter.wait(rootId, groupId = group.id, waitMode = "any", timeoutMs = 1_000L, callerAgentId = rootId)
+        assertTrue(waitRes.completed)
+        assertEquals("group", waitRes.targetType)
+
+        // Dry-run delete on nonexistent group returns cleanly without throwing
+        val dryRes = coordinator.deleteGroup(rootId, rootId, "nonexistent-group", dryRun = true)
+        assertTrue(dryRes.dryRun)
+        assertFalse(dryRes.deleted)
+
+        // Tool JSON in a SUCCESS message must NOT leak into error_text; must appear in lastToolActivity
+        db.chatDao().upsertRun(
+            RunEntity(
+                id = "run-tool",
+                conversationId = worker.conversationId,
+                parentRunId = null,
+                status = RunStatus.COMPLETED,
+                activeSlot = null,
+                startedAt = 5_000L,
+                lastCheckpointAt = 5_000L,
+                endedAt = 5_000L,
+                endReason = RunEndReason.MODEL_COMPLETED,
+            ),
+        )
+        val toolJson = Json.encodeToString(
+            listOf(MessageSegment(type = "tool", toolName = "shell_exec", toolState = "done", toolResult = "uid=0(root)")),
+        )
+        db.chatDao().upsertMessage(
+            MessageEntity(
+                id = "msg-tool",
+                conversationId = worker.conversationId,
+                text = "{\"acquired\":true}",
+                participant = Participant.MODEL,
+                status = MessageStatus.SUCCESS,
+                runId = "run-tool",
+                runSequence = 1L,
+                timestamp = 5_001L,
+                toolCallJson = toolJson,
+            ),
+        )
+        coordinator.orchDao.setAgentState(worker.conversationId, OrchAgentLifecycleState.FAILED.name, null, 5_002L)
+        val failedWorker = coordinator.orchDao.getAgent(worker.conversationId)!!
+        val (errText, _) = coordinator.resolveAgentError(failedWorker)
+        assertNull(errText)
+        val lastTool = coordinator.resolveLastToolActivity(worker.conversationId)
+        assertEquals("shell_exec", lastTool.toolName)
+        assertEquals("done", lastTool.toolState)
+        assertEquals("uid=0(root)", lastTool.toolResult)
     }
 }

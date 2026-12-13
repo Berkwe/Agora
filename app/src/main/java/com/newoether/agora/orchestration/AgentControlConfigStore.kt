@@ -44,6 +44,7 @@ data class AgentControlOverride(
     val configDirty: Boolean = false,
     val lastErrorText: String? = null,
     val lastErrorCode: String? = null,
+    val resultArtifactKey: String? = null,
 )
 
 class AgentControlConfigStore {

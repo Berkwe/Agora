@@ -97,6 +97,6 @@ class OrchestrationSteerController(
     }
 
     companion object {
-        const val HARD_PREEMPT_SETTLE_TIMEOUT_MS = 15_000L
+        const val HARD_PREEMPT_SETTLE_TIMEOUT_MS = 8_000L
     }
 }
