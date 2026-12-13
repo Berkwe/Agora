@@ -743,8 +743,11 @@ class GenerationRequestBuilder(
     }
 
     private suspend fun mergeSystemPrompts(conversationId: String, basePrompt: String?): String? {
+        val subagentCustom = runCatching { defaultSubagentSystemPromptProvider?.invoke(conversationId) }
+            .getOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        val effectiveBase = subagentCustom ?: basePrompt?.trim()?.takeIf(String::isNotEmpty)
         val parts = buildList {
-            basePrompt?.trim()?.takeIf(String::isNotEmpty)?.let(::add)
+            effectiveBase?.let(::add)
             extraSystemPromptProvider?.invoke(conversationId)?.trim()?.takeIf(String::isNotEmpty)?.let(::add)
             val identityProvider = agentIdentityPromptProvider ?: defaultAgentIdentityPromptProvider
             runCatching { identityProvider?.invoke(conversationId) }.getOrNull()
@@ -765,5 +768,9 @@ class GenerationRequestBuilder(
         /** Process-wide runtime identity provider for orchestration and classic subagents. */
         @Volatile
         internal var defaultAgentIdentityPromptProvider: (suspend (conversationId: String) -> String?)? = null
+
+        /** Process-wide per-subagent custom system prompt override provider (applies only to subagents). */
+        @Volatile
+        internal var defaultSubagentSystemPromptProvider: (suspend (conversationId: String) -> String?)? = null
     }
 }

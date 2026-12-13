@@ -45,6 +45,8 @@ data class AgentControlOverride(
     val lastErrorText: String? = null,
     val lastErrorCode: String? = null,
     val resultArtifactKey: String? = null,
+    val customSystemPrompt: String? = null,
+    val clearCustomSystemPrompt: Boolean = false,
 )
 
 class AgentControlConfigStore {
@@ -84,5 +86,13 @@ class AgentControlConfigStore {
 
     fun clear() {
         overrides.clear()
+    }
+
+    companion object {
+        fun resolveCustomSystemPrompt(existing: String?, override: AgentControlOverride): String? = when {
+            override.clearCustomSystemPrompt -> null
+            override.customSystemPrompt != null -> override.customSystemPrompt
+            else -> existing
+        }
     }
 }

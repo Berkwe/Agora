@@ -33,6 +33,7 @@ import kotlinx.serialization.json.put
  */
 class OrchestrationToolProvider(
     private val coordinator: OrchestrationCoordinator,
+    private val isSubagentSystemPromptAllowed: () -> Boolean = { true },
 ) : ToolProvider {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -61,7 +62,7 @@ class OrchestrationToolProvider(
                             "budget_tokens" to ToolProperty("integer", "Optional token budget cap."),
                             "max_turns" to ToolProperty("integer", "Optional max turn cap."),
                             "result_artifact_key" to ToolProperty("string", "Optional artifact key; when set, final turn output is automatically saved as an artifact on success."),
-                        ) + AgentPolicyArgParser.controlProperties,
+                        ) + AgentPolicyArgParser.controlProperties(isSubagentSystemPromptAllowed()),
                         required = listOf("name", "model_id", "task"),
                     ),
                 )
@@ -77,7 +78,7 @@ class OrchestrationToolProvider(
                             "model_id" to ToolProperty("string", "Optional new allowed model ID."),
                             "rerun" to ToolProperty("boolean", "If true, immediately rerun the agent with updated config (default false)."),
                             "instruction" to ToolProperty("string", "Optional instruction used when rerun=true."),
-                        ) + AgentPolicyArgParser.controlProperties,
+                        ) + AgentPolicyArgParser.controlProperties(isSubagentSystemPromptAllowed()),
                         required = listOf("agent_id"),
                     ),
                 )
@@ -383,7 +384,7 @@ class OrchestrationToolProvider(
             budgetTokens = optLong(args, "budget_tokens") ?: 0L,
             maxTurns = optInt(args, "max_turns") ?: 0,
             parentContext = ctx,
-            controlOverride = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false, allowFullAccessForBackground = true),
+            controlOverride = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false, allowFullAccessForBackground = true, allowCustomSystemPrompt = isSubagentSystemPromptAllowed()),
         )
         val ctrl = coordinator.agentControlStore.get(child.conversationId)
         return buildJsonObject {
@@ -394,6 +395,7 @@ class OrchestrationToolProvider(
             put("status", child.lifecycleState)
             ctrl?.permissionProfile?.let { put("effective_permission_profile", it.wireValue) }
             ctrl?.resultArtifactKey?.let { put("result_artifact_key", it) }
+            put("has_custom_system_prompt", !ctrl?.customSystemPrompt.isNullOrBlank())
         }.toString()
     }
 
@@ -403,7 +405,7 @@ class OrchestrationToolProvider(
         if (requestedModel != null && !ctx.subagentModelIds.isNullOrEmpty()) {
             require(requestedModel in ctx.subagentModelIds.orEmpty()) { "model_id '$requestedModel' is not allowed" }
         }
-        val override = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false, allowFullAccessForBackground = true)
+        val override = AgentPolicyArgParser.parseControlOverride(args, ctx, defaultMcpEnabled = false, allowFullAccessForBackground = true, allowCustomSystemPrompt = isSubagentSystemPromptAllowed())
         val applied = coordinator.configureAgent(callerId, targetId, override, ctx)
         val rerun = optBool(args, "rerun") == true
         val rerunStarted = if (rerun) coordinator.rerunAgent(rootId, callerId, targetId, optStr(args, "instruction")) else false
@@ -420,6 +422,7 @@ class OrchestrationToolProvider(
             }
             applied.mcpAccessPolicy?.let { put("mcp_enabled", it.enabled) }
             applied.commPolicy?.let { put("comm_policy", it.mode.name.lowercase()) }
+            put("has_custom_system_prompt", !applied.customSystemPrompt.isNullOrBlank())
         }.toString()
     }
 

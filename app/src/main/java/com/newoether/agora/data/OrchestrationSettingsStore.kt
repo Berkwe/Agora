@@ -35,6 +35,7 @@ class OrchestrationSettingsStore(
         val AUTO_RECOVER_ON_RESTART = booleanPreferencesKey("orchestration_auto_recover_on_restart")
         val NOTIFY_ON_AGENT_COMPLETION = booleanPreferencesKey("orchestration_notify_on_agent_completion")
         val UNLIMITED_BUDGET_MODE = booleanPreferencesKey("orchestration_unlimited_budget_mode")
+        val ALLOW_SUBAGENT_SYSTEM_PROMPT = booleanPreferencesKey("orchestration_allow_subagent_system_prompt")
     }
 
     private val data = context.orchestrationDataStore.data
@@ -70,6 +71,10 @@ class OrchestrationSettingsStore(
     val unlimitedBudgetMode: StateFlow<Boolean> = data
         .map { it[Keys.UNLIMITED_BUDGET_MODE] ?: false }
         .stateIn(scope, SharingStarted.Eagerly, false)
+
+    val allowSubagentSystemPrompt: StateFlow<Boolean> = data
+        .map { it[Keys.ALLOW_SUBAGENT_SYSTEM_PROMPT] ?: true }
+        .stateIn(scope, SharingStarted.Eagerly, true)
 
     fun setEnabled(value: Boolean) {
         scope.launch { context.orchestrationDataStore.edit { it[Keys.ENABLED] = value } }
@@ -113,5 +118,9 @@ class OrchestrationSettingsStore(
 
     fun setUnlimitedBudgetMode(value: Boolean) {
         scope.launch { context.orchestrationDataStore.edit { it[Keys.UNLIMITED_BUDGET_MODE] = value } }
+    }
+
+    fun setAllowSubagentSystemPrompt(value: Boolean) {
+        scope.launch { context.orchestrationDataStore.edit { it[Keys.ALLOW_SUBAGENT_SYSTEM_PROMPT] = value } }
     }
 }

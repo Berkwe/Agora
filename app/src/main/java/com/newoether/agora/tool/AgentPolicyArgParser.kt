@@ -20,6 +20,13 @@ import kotlinx.serialization.json.jsonPrimitive
  * (model, thinking level, permission profile, tool groups, and MCP server/tool policies).
  */
 internal object AgentPolicyArgParser {
+    val systemPromptProperty: Map<String, ToolProperty> = mapOf(
+        "system_prompt" to ToolProperty("string", "Optional custom system prompt applied ONLY to this subagent (replaces default base system prompt for this subagent; pass empty string to clear). Requires Settings permission."),
+    )
+
+    fun controlProperties(allowSystemPrompt: Boolean = false): Map<String, ToolProperty> =
+        if (allowSystemPrompt) controlProperties + systemPromptProperty else controlProperties
+
     val controlProperties: Map<String, ToolProperty> = mapOf(
         "thinking_level" to ToolProperty("string", "Optional thinking level when supported by the model (e.g. off, low, medium, high, max)."),
         "permission_profile" to ToolProperty("string", "Execution permission profile: read_only, ask_on_write, or full_access (cannot exceed parent)."),
@@ -45,6 +52,7 @@ internal object AgentPolicyArgParser {
         parentCtx: GenerationContext,
         defaultMcpEnabled: Boolean = false,
         allowFullAccessForBackground: Boolean = false,
+        allowCustomSystemPrompt: Boolean = false,
     ): AgentControlOverride {
         val modelId = (args["model_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(String::isNotBlank)
         val thinking = (args["thinking_level"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(String::isNotBlank)
@@ -55,6 +63,13 @@ internal object AgentPolicyArgParser {
             else -> requestedProfile?.let { AgentPermissionProfile.restrictByParent(parentCtx.permissionProfile, it) }
         }
         val resultArtifactKey = (args["result_artifact_key"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(String::isNotBlank)
+        val hasSystemPromptArg = "system_prompt" in args
+        if (hasSystemPromptArg && !allowCustomSystemPrompt) {
+            throw IllegalStateException("Setting custom system prompts for subagents is disabled in Settings")
+        }
+        val rawSystemPrompt = if (hasSystemPromptArg) (args["system_prompt"] as? JsonPrimitive)?.takeIf { it.isString }?.content else null
+        val clearCustomSystemPrompt = hasSystemPromptArg && rawSystemPrompt.isNullOrBlank()
+        val customSystemPrompt = if (hasSystemPromptArg && !rawSystemPrompt.isNullOrBlank()) rawSystemPrompt.trim() else null
         val disabledGroups = (args["disabled_tool_groups"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.takeIf(String::isNotBlank) }
             ?.toSet()
@@ -94,6 +109,8 @@ internal object AgentPolicyArgParser {
             mcpAccessPolicy = mcpPolicy,
             commPolicy = commPolicy,
             resultArtifactKey = resultArtifactKey,
+            customSystemPrompt = customSystemPrompt,
+            clearCustomSystemPrompt = clearCustomSystemPrompt,
         )
     }
 

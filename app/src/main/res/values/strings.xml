@@ -980,6 +980,8 @@
     <string name="orchestration_default_max_turns_desc">Maximum turns per organization before budget enforcement pauses workers.</string>
     <string name="orchestration_unlimited_budget_mode">Unlimited budget mode</string>
     <string name="orchestration_unlimited_budget_mode_desc">Disable token and turn budget caps across orchestrations so agents run at full speed without budget throttling or watchdog stops (usage is still tracked).</string>
+    <string name="orchestration_allow_subagent_system_prompt">Allow subagent system prompts</string>
+    <string name="orchestration_allow_subagent_system_prompt_desc">Allow the main agent to write and modify custom system prompts for individual subagents only.</string>
     <string name="orchestration_safety_title">Safety &amp; Introspection</string>
     <string name="orchestration_include_thoughts">Include reasoning in introspection by default</string>
     <string name="orchestration_include_thoughts_desc">When off, live inspection returns status, tool calls, and redacted output summaries unless reasoning is explicitly requested.</string>

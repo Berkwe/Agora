@@ -200,6 +200,7 @@ class OrchestrationCoordinator(
         val actor = checkNotNull(orchDao.getAgent(actorAgentId)) { "Unknown actor agent '$actorAgentId'" }
         val target = checkNotNull(orchDao.getAgent(targetAgentId)) { "Unknown target agent '$targetAgentId'" }
         check(actor.rootConversationId == target.rootConversationId) { "Cross-organization configuration denied" }
+        check(target.depth > 0) { "Only subagents may be configured" }
         val isRoot = actor.conversationId == actor.rootConversationId
         val isAncestor = target.parentConversationId == actorAgentId || isRoot
         check(isAncestor) {
@@ -224,6 +225,7 @@ class OrchestrationCoordinator(
                 disabledToolGroups = override.disabledToolGroups ?: existing.disabledToolGroups,
                 mcpAccessPolicy = nextMcp,
                 commPolicy = override.commPolicy ?: existing.commPolicy,
+                customSystemPrompt = AgentControlConfigStore.resolveCustomSystemPrompt(existing.customSystemPrompt, override),
                 resultArtifactKey = override.resultArtifactKey ?: existing.resultArtifactKey,
                 configDirty = true,
             )
@@ -501,6 +503,7 @@ class OrchestrationCoordinator(
                 mcpAccessPolicy = effectiveMcp,
                 commPolicy = controlOverride?.commPolicy,
                 resultArtifactKey = controlOverride?.resultArtifactKey,
+                customSystemPrompt = controlOverride?.customSystemPrompt,
             ),
         )
         if (launchNow && engine != null) {

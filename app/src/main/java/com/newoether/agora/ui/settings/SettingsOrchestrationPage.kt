@@ -2,6 +2,7 @@ package com.newoether.agora.ui.settings
 
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Notifications
@@ -42,6 +43,7 @@ fun SettingsOrchestrationPage(onBack: () -> Unit) {
     val autoRecoverOnRestart by store.autoRecoverOnRestart.collectAsState()
     val notifyOnAgentCompletion by store.notifyOnAgentCompletion.collectAsState()
     val unlimitedBudgetMode by store.unlimitedBudgetMode.collectAsState()
+    val allowSubagentSystemPrompt by store.allowSubagentSystemPrompt.collectAsState()
 
     CollapsingSettingsScaffold(
         title = stringResource(R.string.settings_orchestration),
@@ -143,6 +145,29 @@ fun SettingsOrchestrationPage(onBack: () -> Unit) {
                 SettingsGroup(
                     title = stringResource(R.string.orchestration_safety_title),
                     items = listOf(
+                        {
+                            SettingsItem(
+                                headlineContent = { Text(stringResource(R.string.orchestration_allow_subagent_system_prompt)) },
+                                supportingContent = { Text(stringResource(R.string.orchestration_allow_subagent_system_prompt_desc)) },
+                                leadingContent = {
+                                    Icon(
+                                        Icons.Rounded.Edit,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                },
+                                trailingContent = {
+                                    Switch(checked = allowSubagentSystemPrompt, onCheckedChange = null)
+                                },
+                                modifier = Modifier
+                                    .testTag("orchestration-allow-subagent-system-prompt")
+                                    .toggleable(
+                                        value = allowSubagentSystemPrompt,
+                                        role = Role.Switch,
+                                        onValueChange = store::setAllowSubagentSystemPrompt,
+                                    ),
+                            )
+                        },
                         {
                             SettingsItem(
                                 headlineContent = { Text(stringResource(R.string.orchestration_include_thoughts)) },

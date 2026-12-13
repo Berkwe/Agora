@@ -131,6 +131,7 @@ class SubagentManager(
                         permissionProfile = effectivePermission,
                         disabledToolGroups = effectiveChildSettings.disabledToolGroups,
                         mcpAccessPolicy = effectiveMcp,
+                        customSystemPrompt = controlOverride?.customSystemPrompt,
                     ),
                 )
             }
@@ -206,6 +207,7 @@ class SubagentManager(
                 permissionProfile = nextPerm,
                 disabledToolGroups = override.disabledToolGroups ?: existing.disabledToolGroups,
                 mcpAccessPolicy = nextMcp,
+                customSystemPrompt = AgentControlConfigStore.resolveCustomSystemPrompt(existing.customSystemPrompt, override),
             )
         }
         if (merged.thinkingLevel != null || merged.disabledToolGroups != null) {

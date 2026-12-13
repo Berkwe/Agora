@@ -87,8 +87,10 @@ class AppContainer(
         // Every Provider request reports its usage here once it ends; start the writer before
         // any generation can run. The DAO is resolved lazily so startup does not open the database.
         com.newoether.agora.data.UsageRecorder.initialize({ database.usageLedgerDao() }, appScope)
-        com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultAgentIdentityPromptProvider = { id ->
-            orchestrationCoordinator.buildAgentIdentityPrompt(id)
+        com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultAgentIdentityPromptProvider = { id -> orchestrationCoordinator.buildAgentIdentityPrompt(id) }
+        com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultSubagentSystemPromptProvider = { id ->
+            if (!orchestrationSettings.allowSubagentSystemPrompt.value) null
+            else orchestrationCoordinator.agentControlStore.get(id)?.customSystemPrompt ?: subagentManager.controlStore.get(id)?.customSystemPrompt
         }
     }
 
@@ -429,7 +431,7 @@ class AppContainer(
         )
     }
     val subagentToolProvider: com.newoether.agora.tool.SubagentToolProvider by lazy {
-        com.newoether.agora.tool.SubagentToolProvider(subagentManager)
+        com.newoether.agora.tool.SubagentToolProvider(subagentManager) { orchestrationSettings.allowSubagentSystemPrompt.value }
     }
 
     val orchestrationSettings: com.newoether.agora.data.OrchestrationSettingsStore by lazy {
@@ -498,7 +500,7 @@ class AppContainer(
     }
 
     val orchestrationToolProvider: com.newoether.agora.tool.OrchestrationToolProvider by lazy {
-        com.newoether.agora.tool.OrchestrationToolProvider(orchestrationCoordinator)
+        com.newoether.agora.tool.OrchestrationToolProvider(orchestrationCoordinator) { orchestrationSettings.allowSubagentSystemPrompt.value }
     }
 
     val orchestrationTaskToolProvider: com.newoether.agora.tool.OrchestrationTaskToolProvider by lazy {
