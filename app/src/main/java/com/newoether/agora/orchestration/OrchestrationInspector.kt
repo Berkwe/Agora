@@ -20,6 +20,7 @@ class OrchestrationInspector(
     private val chatDao: ChatDao,
     private val registry: ConversationStateRegistry,
     private val agentControlStore: AgentControlConfigStore? = null,
+    private val isUnlimitedBudget: (rootConversationId: String) -> Boolean = { false },
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
     suspend fun inspect(
@@ -29,6 +30,7 @@ class OrchestrationInspector(
         includeThoughts: Boolean = false,
         includeTools: Boolean = true,
         includeHistory: Boolean = true,
+        fullHistory: Boolean = false,
         historyLimit: Int = 10,
         beforeSequence: Long? = null,
         maxChars: Int = DEFAULT_MAX_CHARS,
@@ -42,7 +44,8 @@ class OrchestrationInspector(
             "Authorization denied: agent '${caller.name}' cannot inspect '${target.name}'"
         }
 
-        val charBudget = maxChars.coerceIn(512, MAX_CHARS_CAP)
+        val unboundedChars = fullHistory || maxChars <= 0
+        val charBudget = if (unboundedChars) Int.MAX_VALUE else maxChars.coerceIn(512, MAX_CHARS_CAP)
         var remainingChars = charBudget
         var truncated = false
         var totalRedacted = 0
@@ -52,6 +55,7 @@ class OrchestrationInspector(
             val redacted = OrchestrationPolicy.redactSensitive(raw)
             totalRedacted += redacted.redactedCount
             val text = redacted.text
+            if (unboundedChars) return text
             if (remainingChars <= 0) {
                 truncated = true
                 return ""
@@ -107,15 +111,20 @@ class OrchestrationInspector(
         val historySnapshots = mutableListOf<OrchHistoryMessageSnapshot>()
         var nextCursor: Long? = null
         if (includeHistory) {
-            val clampedLimit = historyLimit.coerceIn(1, 50)
-            val persisted = chatDao.getRecentMessagesForConversation(
-                conversationId = targetAgentId,
-                beforeSequence = beforeSequence,
-                limit = clampedLimit + 1,
-            )
-            val page = persisted.take(clampedLimit).reversed()
-            if (persisted.size > clampedLimit) {
-                nextCursor = page.firstOrNull()?.runSequence
+            val page = if (fullHistory) {
+                chatDao.getAllMessagesForConversation(targetAgentId)
+            } else {
+                val clampedLimit = historyLimit.coerceIn(1, 500)
+                val persisted = chatDao.getRecentMessagesForConversation(
+                    conversationId = targetAgentId,
+                    beforeSequence = beforeSequence,
+                    limit = clampedLimit + 1,
+                )
+                val p = persisted.take(clampedLimit).reversed()
+                if (persisted.size > clampedLimit) {
+                    nextCursor = p.firstOrNull()?.runSequence
+                }
+                p
             }
             for (msg in page) {
                 val decodedSegments = msg.toolCallJson?.let { raw ->
@@ -171,6 +180,7 @@ class OrchestrationInspector(
             currentRunId = liveState?.currentRunId(),
             spentTokens = target.spentTokens,
             budgetTokens = target.budgetTokens,
+            unlimitedBudgetMode = isUnlimitedBudget(target.rootConversationId),
             turnsUsed = target.turnsUsed,
             maxTurns = target.maxTurns,
             lastHeartbeatAt = target.lastHeartbeatAt,
@@ -199,6 +209,6 @@ class OrchestrationInspector(
 
     companion object {
         const val DEFAULT_MAX_CHARS = 6_000
-        const val MAX_CHARS_CAP = 24_000
+        const val MAX_CHARS_CAP = 250_000
     }
 }

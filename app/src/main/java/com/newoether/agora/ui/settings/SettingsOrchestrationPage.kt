@@ -3,6 +3,7 @@ package com.newoether.agora.ui.settings
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Visibility
@@ -40,6 +41,7 @@ fun SettingsOrchestrationPage(onBack: () -> Unit) {
     val includeThoughtsDefault by store.includeThoughtsDefault.collectAsState()
     val autoRecoverOnRestart by store.autoRecoverOnRestart.collectAsState()
     val notifyOnAgentCompletion by store.notifyOnAgentCompletion.collectAsState()
+    val unlimitedBudgetMode by store.unlimitedBudgetMode.collectAsState()
 
     CollapsingSettingsScaffold(
         title = stringResource(R.string.settings_orchestration),
@@ -79,8 +81,31 @@ fun SettingsOrchestrationPage(onBack: () -> Unit) {
             if (enabled) {
                 SettingsGroup(
                     title = stringResource(R.string.orchestration_limits_title),
-                    items = listOf(
-                        {
+                    items = buildList {
+                        add {
+                            SettingsItem(
+                                headlineContent = { Text(stringResource(R.string.orchestration_unlimited_budget_mode)) },
+                                supportingContent = { Text(stringResource(R.string.orchestration_unlimited_budget_mode_desc)) },
+                                leadingContent = {
+                                    Icon(
+                                        Icons.Rounded.AllInclusive,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                },
+                                trailingContent = {
+                                    Switch(checked = unlimitedBudgetMode, onCheckedChange = null)
+                                },
+                                modifier = Modifier
+                                    .testTag("orchestration-unlimited-budget")
+                                    .toggleable(
+                                        value = unlimitedBudgetMode,
+                                        role = Role.Switch,
+                                        onValueChange = store::setUnlimitedBudgetMode,
+                                    ),
+                            )
+                        }
+                        add {
                             SubagentLimitSlider(
                                 value = maxDepth,
                                 valueRange = ORCHESTRATION_MAX_DEPTH_RANGE,
@@ -89,8 +114,8 @@ fun SettingsOrchestrationPage(onBack: () -> Unit) {
                                 onValueChange = store::setMaxDepth,
                                 modifier = Modifier.testTag("orchestration-max-depth"),
                             )
-                        },
-                        {
+                        }
+                        add {
                             SubagentLimitSlider(
                                 value = defaultLeaseSeconds,
                                 valueRange = ORCHESTRATION_LEASE_SECONDS_RANGE,
@@ -99,18 +124,20 @@ fun SettingsOrchestrationPage(onBack: () -> Unit) {
                                 onValueChange = store::setDefaultLeaseSeconds,
                                 modifier = Modifier.testTag("orchestration-default-lease"),
                             )
-                        },
-                        {
-                            SubagentLimitSlider(
-                                value = defaultOrgMaxTurns,
-                                valueRange = ORCHESTRATION_MAX_TURNS_RANGE,
-                                title = R.string.orchestration_default_max_turns,
-                                description = R.string.orchestration_default_max_turns_desc,
-                                onValueChange = store::setDefaultOrgMaxTurns,
-                                modifier = Modifier.testTag("orchestration-default-max-turns"),
-                            )
-                        },
-                    ),
+                        }
+                        if (!unlimitedBudgetMode) {
+                            add {
+                                SubagentLimitSlider(
+                                    value = defaultOrgMaxTurns,
+                                    valueRange = ORCHESTRATION_MAX_TURNS_RANGE,
+                                    title = R.string.orchestration_default_max_turns,
+                                    description = R.string.orchestration_default_max_turns_desc,
+                                    onValueChange = store::setDefaultOrgMaxTurns,
+                                    modifier = Modifier.testTag("orchestration-default-max-turns"),
+                                )
+                            }
+                        }
+                    },
                 )
 
                 SettingsGroup(

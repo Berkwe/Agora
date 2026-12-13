@@ -193,9 +193,10 @@ class OrchestrationToolProvider(
                         "include_thoughts" to ToolProperty("boolean", "Include provider reasoning/thoughts (default false)."),
                         "include_tools" to ToolProperty("boolean", "Include live/historical tool calls (default true)."),
                         "include_history" to ToolProperty("boolean", "Include persisted history messages (default true)."),
-                        "history_limit" to ToolProperty("integer", "Max persisted messages (default 10)."),
+                        "full_history" to ToolProperty("boolean", "Return all persisted chat messages in chronological order without pagination or character truncation (default false)."),
+                        "history_limit" to ToolProperty("integer", "Max persisted messages when full_history=false (default 10, max 500)."),
                         "before_sequence" to ToolProperty("integer", "Pagination cursor runSequence."),
-                        "max_chars" to ToolProperty("integer", "Character budget cap (default 6000)."),
+                        "max_chars" to ToolProperty("integer", "Character budget cap (default 6000; 0 or full_history=true for unlimited)."),
                     ),
                     required = listOf("agent_id"),
                 ),
@@ -239,6 +240,14 @@ class OrchestrationToolProvider(
                         "message_id" to ToolProperty("string", "Optional message ID to wait until acknowledged."),
                         "timeout_ms" to ToolProperty("integer", "Max wait in milliseconds (200..60000, default 15000)."),
                     ),
+                ),
+            )
+            add(
+                def(
+                    "orch_budget_mode",
+                    "Root-only: enable or disable Unlimited Budget Mode for this organization (bypasses token and turn budget caps while still tracking spent_tokens).",
+                    mapOf("unlimited" to ToolProperty("boolean", "True to disable token/turn caps, false to re-enable bounded budgets.")),
+                    required = listOf("unlimited"),
                 ),
             )
             add(
@@ -313,6 +322,12 @@ class OrchestrationToolProvider(
             "orch_steer_agent" -> handleSteer(callerId, args)
             "orch_subscribe" -> handleSubscribe(rootId, callerId, args)
             "orch_wait" -> handleWait(rootId, callerId, args)
+            "orch_budget_mode" -> {
+                check(callerId == rootId) { "Only the root agent may change budget mode" }
+                val unlimited = optBool(args, "unlimited") ?: error("unlimited is required")
+                coordinator.setUnlimitedBudgetOverride(rootId, unlimited)
+                """{"root_conversation_id":"$rootId","unlimited_budget_mode":$unlimited}"""
+            }
             "orch_estop" -> {
                 check(callerId == rootId) { "Only the root agent may trigger E-Stop" }
                 val groupId = optStr(args, "group_id")
@@ -412,6 +427,7 @@ class OrchestrationToolProvider(
             put("estop_epoch", org?.estopEpoch ?: 0L)
             put("spent_tokens", org?.spentTokens ?: 0L)
             put("budget_tokens", org?.budgetTokens ?: 0L)
+            put("unlimited_budget_mode", coordinator.isUnlimitedBudget(rootId))
             put("agents", buildJsonArray {
                 agents.forEach { a ->
                     val (errText, errCode) = coordinator.resolveAgentError(a)
@@ -602,6 +618,7 @@ class OrchestrationToolProvider(
             includeThoughts = optBool(args, "include_thoughts") ?: false,
             includeTools = optBool(args, "include_tools") ?: true,
             includeHistory = optBool(args, "include_history") ?: true,
+            fullHistory = optBool(args, "full_history") ?: false,
             historyLimit = optInt(args, "history_limit") ?: 10,
             beforeSequence = optLong(args, "before_sequence"),
             maxChars = optInt(args, "max_chars") ?: 6000,
@@ -684,6 +701,7 @@ class OrchestrationToolProvider(
             "orch_steer_agent",
             "orch_subscribe",
             "orch_wait",
+            "orch_budget_mode",
             "orch_estop",
             "orch_resume",
         )

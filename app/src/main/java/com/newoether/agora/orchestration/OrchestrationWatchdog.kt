@@ -21,6 +21,7 @@ class OrchestrationWatchdog(
     private val eventBus: OrchestrationEventBus,
     private val registry: ConversationStateRegistry,
     private val stopAgent: suspend (agentId: String) -> Unit,
+    private val isUnlimitedBudget: (rootConversationId: String) -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     data class SweepReport(
@@ -68,8 +69,9 @@ class OrchestrationWatchdog(
             }
         }
 
-        // 3. Enforce per-agent and org-wide budgets
+        // 3. Enforce per-agent and org-wide budgets (bypassed in Unlimited Budget Mode)
         val budgetStopped = mutableListOf<String>()
+        if (!isUnlimitedBudget(rootConversationId)) {
         val agents = orchDao.listAgents(rootConversationId)
         val orgExceeded = org.budgetTokens > 0L && org.spentTokens >= org.budgetTokens
         for (agent in agents) {
@@ -96,6 +98,7 @@ class OrchestrationWatchdog(
                     payloadJson = """{"spent_tokens":${agent.spentTokens},"budget_tokens":${agent.budgetTokens},"turns":${agent.turnsUsed}}""",
                 )
             }
+        }
         }
 
         return SweepReport(

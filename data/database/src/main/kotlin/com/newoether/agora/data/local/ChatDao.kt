@@ -740,6 +740,17 @@ interface ChatDao :
         limit: Int = 50,
     ): List<MessageEntity>
 
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE conversationId = :conversationId
+        ORDER BY timestamp ASC, runSequence ASC
+        """,
+    )
+    suspend fun getAllMessagesForConversation(
+        conversationId: String,
+    ): List<MessageEntity>
+
 
     @Transaction
     suspend fun replaceConfiguredModelReferences(

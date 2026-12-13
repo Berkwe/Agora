@@ -64,6 +64,7 @@ class OrchestrationCoordinator(
     private val stopRuntimeAgent: suspend (agentId: String) -> Unit = { id ->
         engine?.stopConversationAndAwait(id)
     },
+    private val isUnlimitedBudgetMode: () -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val activeJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
@@ -76,6 +77,13 @@ class OrchestrationCoordinator(
         turnGenerations[agentId]?.get() == gen
     val agentControlStore = AgentControlConfigStore()
     val waitGraph = WaitGraphGuard()
+    private val unlimitedModeOverrides = ConcurrentHashMap<String, Boolean>()
+    fun isUnlimitedBudget(rootConversationId: String): Boolean = unlimitedModeOverrides[rootConversationId] ?: isUnlimitedBudgetMode()
+    fun setUnlimitedBudgetOverride(rootConversationId: String, unlimited: Boolean): Boolean {
+        unlimitedModeOverrides[rootConversationId] = unlimited; return unlimited
+    }
+    private val promptBuilder = AgentRuntimeContextPromptBuilder(orchDao, chatDao, agentControlStore, ::isUnlimitedBudget)
+    suspend fun buildAgentIdentityPrompt(conversationId: String): String? = promptBuilder.buildForConversation(conversationId)
 
     val resourceLocks = OrchestrationResourceLockManager(taskDao, clock)
 
@@ -104,7 +112,7 @@ class OrchestrationCoordinator(
         enqueueSteerInput = ::wakeAgentForEvent,
     )
 
-    val inspector = OrchestrationInspector(orchDao, chatDao, registry, agentControlStore)
+    val inspector = OrchestrationInspector(orchDao, chatDao, registry, agentControlStore, ::isUnlimitedBudget)
     val waiter = OrchestrationWaiter(orchDao, taskDao, registry, clock)
 
     private val lifecycleHelper: OrchestrationLifecycleHelper by lazy {
@@ -132,6 +140,7 @@ class OrchestrationCoordinator(
         eventBus = eventBus,
         registry = registry,
         stopAgent = ::stopAgentInternal,
+        isUnlimitedBudget = ::isUnlimitedBudget,
         clock = clock,
     )
 
@@ -149,7 +158,7 @@ class OrchestrationCoordinator(
                 maxDepth = policy.maxDepth.coerceIn(1, 6),
                 maxConcurrent = policy.maxConcurrent.coerceIn(1, 16),
                 maxTotalAgents = policy.maxTotalAgents.coerceIn(1, 64),
-                budgetTokens = policy.orgBudgetTokens.coerceAtLeast(0L),
+                budgetTokens = if (isUnlimitedBudget(rootConversationId)) 0L else policy.orgBudgetTokens.coerceAtLeast(0L),
                 createdAt = now,
                 updatedAt = now,
             ),
@@ -432,6 +441,7 @@ class OrchestrationCoordinator(
             parent = parentAgent,
             requested = requestedCapabilities,
             requestedBudgetTokens = budgetTokens,
+            unlimitedBudget = isUnlimitedBudget(rootId),
         )
 
         val childId = UUID.randomUUID().toString()
@@ -462,7 +472,7 @@ class OrchestrationCoordinator(
             writablePathPrefixesJson = OrchestrationPolicy.encodeStrings(effectiveCaps.writablePathPrefixes),
             lifecycleState = if (launchNow) OrchAgentLifecycleState.RUNNING.name else OrchAgentLifecycleState.IDLE.name,
             budgetTokens = effectiveBudget,
-            maxTurns = maxTurns.coerceAtLeast(0),
+            maxTurns = if (isUnlimitedBudget(rootId)) 0 else maxTurns.coerceAtLeast(0),
             lastHeartbeatAt = now,
             createdAt = now,
             updatedAt = now,
@@ -505,14 +515,19 @@ class OrchestrationCoordinator(
         )
         if (launchNow && engine != null) {
             val releaseAdmission = coordinator.reserveSubagentGeneration(rootId, childId)
-            val childCtx = buildChildContext(parentContext, childAgent, org).copy(
-                thinkingLevelOverride = controlOverride?.thinkingLevel,
-                permissionProfile = effectivePerm,
-                disabledToolGroups = effectiveDisabled,
-                mcpAccessPolicy = effectiveMcp,
-                mcpToolsEnabled = baseParentCtx.mcpToolsEnabled && effectiveMcp.enabled,
-            )
-            launchManagedTurn(childChat, childAgent, task, childCtx, releaseAdmission, org.estopEpoch)
+            try {
+                val childCtx = buildChildContext(parentContext, childAgent, org).copy(
+                    thinkingLevelOverride = controlOverride?.thinkingLevel,
+                    permissionProfile = effectivePerm,
+                    disabledToolGroups = effectiveDisabled,
+                    mcpAccessPolicy = effectiveMcp,
+                    mcpToolsEnabled = baseParentCtx.mcpToolsEnabled && effectiveMcp.enabled,
+                )
+                launchManagedTurn(childChat, childAgent, task, childCtx, releaseAdmission, org.estopEpoch)
+            } catch (error: Throwable) {
+                releaseAdmission()
+                throw error
+            }
         }
         return childAgent
     }
@@ -616,6 +631,11 @@ class OrchestrationCoordinator(
                 agentControlStore.recordError(agentId, "Agent turn failed during wake")
             }
             return succeeded
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            agentControlStore.recordError(agentId, error.message ?: "Agent turn failed during wake")
+            throw error
         } finally {
             withContext(NonCancellable) {
                 if (isCurrentTurnGeneration(agentId, turnGen)) {
@@ -722,6 +742,7 @@ class OrchestrationCoordinator(
             } catch (error: Exception) {
                 finalState = OrchAgentLifecycleState.FAILED
                 failureText = error.message
+                agentControlStore.recordError(childChat.id, error.message ?: "Agent turn failed")
             } finally {
                 withContext(NonCancellable) {
                     val now = clock()

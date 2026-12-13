@@ -87,6 +87,9 @@ class AppContainer(
         // Every Provider request reports its usage here once it ends; start the writer before
         // any generation can run. The DAO is resolved lazily so startup does not open the database.
         com.newoether.agora.data.UsageRecorder.initialize({ database.usageLedgerDao() }, appScope)
+        com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultAgentIdentityPromptProvider = { id ->
+            orchestrationCoordinator.buildAgentIdentityPrompt(id)
+        }
     }
 
     // ── Data Layer ────────────────────────────────────────────
@@ -445,6 +448,7 @@ class AppContainer(
             coordinator = conversationExecutionCoordinator,
             gate = automationExecutionGate,
             scope = appScope,
+            isUnlimitedBudgetMode = { orchestrationSettings.unlimitedBudgetMode.value },
             enqueueRuntimeMessage = { agentId, text, _ ->
                 runCatching {
                     val modelId = conversationRepository.getConversation(agentId)?.modelId

@@ -50,6 +50,8 @@ class GenerationRequestBuilder(
     /** Optional runtime-only system prompt addendum (e.g. live Voice Chat guidance & cutNote). */
     @Volatile
     internal var extraSystemPromptProvider: ((conversationId: String) -> String?)? = null
+    @Volatile
+    internal var agentIdentityPromptProvider: (suspend (conversationId: String) -> String?)? = null
 
     data class ProviderKey(val providerName: String, val apiKey: String)
 
@@ -317,7 +319,7 @@ class GenerationRequestBuilder(
             )
         } else resolvedPromptOverride?.let { override ->
             baseConfig.copy(
-                effectiveSystemPrompt = override.systemPrompt,
+                effectiveSystemPrompt = mergeSystemPrompts(conversationId, override.systemPrompt),
                 userPrepend = override.userPrepend,
                 userPostpend = override.userPostpend,
                 assistantPrepend = override.assistantPrepend,
@@ -481,7 +483,7 @@ class GenerationRequestBuilder(
         val resolved = resolvePromptTemplate(promptTemplate, selectedModelId)
         return GenerationContextProjectionSnapshot(
             config = baseConfig.copy(
-                effectiveSystemPrompt = resolved.systemPrompt,
+                effectiveSystemPrompt = mergeSystemPrompts(conversationId, resolved.systemPrompt),
                 userPrepend = resolved.userPrepend,
                 userPostpend = resolved.userPostpend,
                 assistantPrepend = resolved.assistantPrepend,
@@ -705,12 +707,7 @@ class GenerationRequestBuilder(
         phoneMaxScreenshots: Int,
     ): ProviderRequestResolver = ProviderRequestResolver { messages, providerConfig ->
         val resolved = resolvePromptTemplate(promptTemplate, activeModel)
-        val extraPrompt = extraSystemPromptProvider?.invoke(conversationId)?.trim().orEmpty()
-        val effectiveSystemPrompt = when {
-            extraPrompt.isEmpty() -> resolved.systemPrompt
-            resolved.systemPrompt.isNullOrBlank() -> extraPrompt
-            else -> "${resolved.systemPrompt}\n\n$extraPrompt"
-        }
+        val effectiveSystemPrompt = mergeSystemPrompts(conversationId, resolved.systemPrompt)
         // One cost model per request: the fixed cost, the trimming and the indicator must agree.
         val costs = ContextCostModels.forModel(
             providerConfig.modelId, com.newoether.agora.api.LocalModelRuntime::exactTokenCountOrNull,
@@ -745,6 +742,17 @@ class GenerationRequestBuilder(
         )
     }
 
+    private suspend fun mergeSystemPrompts(conversationId: String, basePrompt: String?): String? {
+        val parts = buildList {
+            basePrompt?.trim()?.takeIf(String::isNotEmpty)?.let(::add)
+            extraSystemPromptProvider?.invoke(conversationId)?.trim()?.takeIf(String::isNotEmpty)?.let(::add)
+            val identityProvider = agentIdentityPromptProvider ?: defaultAgentIdentityPromptProvider
+            runCatching { identityProvider?.invoke(conversationId) }.getOrNull()
+                ?.trim()?.takeIf(String::isNotEmpty)?.let(::add)
+        }
+        return if (parts.isEmpty()) null else parts.joinToString("\n\n")
+    }
+
     private suspend fun resolvePromptTemplate(
         promptTemplate: GenerationPromptTemplate,
         activeModel: String,
@@ -752,4 +760,10 @@ class GenerationRequestBuilder(
         promptTemplate = promptTemplate,
         modelId = providerRegistry.canonicalModelId(activeModel),
     )
+
+    companion object {
+        /** Process-wide runtime identity provider for orchestration and classic subagents. */
+        @Volatile
+        internal var defaultAgentIdentityPromptProvider: (suspend (conversationId: String) -> String?)? = null
+    }
 }

@@ -157,6 +157,7 @@ data class OrchInspectSnapshot(
     val currentRunId: String? = null,
     val spentTokens: Long = 0L,
     val budgetTokens: Long = 0L,
+    val unlimitedBudgetMode: Boolean = false,
     val turnsUsed: Int = 0,
     val maxTurns: Int = 0,
     val lastHeartbeatAt: Long = 0L,

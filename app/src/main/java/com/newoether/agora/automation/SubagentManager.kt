@@ -10,6 +10,9 @@ import com.newoether.agora.model.AgentPermissionProfile
 import com.newoether.agora.model.SubagentSummary
 import com.newoether.agora.orchestration.AgentControlConfigStore
 import com.newoether.agora.orchestration.AgentControlOverride
+import com.newoether.agora.orchestration.OrchestrationPolicy
+import com.newoether.agora.model.MessageSegment
+import kotlinx.serialization.json.*
 import com.newoether.agora.util.DebugLog
 import com.newoether.agora.viewmodel.ConversationStateRegistry
 import com.newoether.agora.viewmodel.GenerationContext
@@ -277,6 +280,73 @@ class SubagentManager(
             releaseAdmission()
         }
         check(job.start()) { "Subagent could not start because execution was cancelled" }
+    }
+
+    /** Returns all (or bounded recent) chat messages and live streaming state of an owned subagent. */
+    suspend fun readMessages(
+        id: String,
+        ctx: GenerationContext,
+        includeLive: Boolean = true,
+        includeThoughts: Boolean = false,
+        includeTools: Boolean = true,
+        fullHistory: Boolean = true,
+        limit: Int = 200,
+    ): String {
+        val identity = authorized(ctx)
+        val child = ownedChild(identity, id)
+        val json = Json { ignoreUnknownKeys = true }
+        val messages = if (fullHistory) {
+            conversations.chatDao.getAllMessagesForConversation(id)
+        } else {
+            conversations.chatDao.getRecentMessagesForConversation(id, limit = limit.coerceIn(1, 500)).reversed()
+        }
+        val liveState = registry.get(id)
+        val liveMsg = if (includeLive) liveState?.streamingMessage?.value else null
+        return buildJsonObject {
+            put("agent_id", child.id)
+            put("name", child.title)
+            put("model_id", child.modelId)
+            put("is_live_generating", liveState?.generating?.value == true)
+            liveMsg?.text?.takeIf(String::isNotBlank)?.let {
+                put("live_text", OrchestrationPolicy.redactSensitive(it).text)
+            }
+            if (includeThoughts) {
+                liveMsg?.thoughts?.takeIf(String::isNotBlank)?.let {
+                    put("live_thoughts", OrchestrationPolicy.redactSensitive(it).text)
+                }
+            }
+            put("message_count", messages.size)
+            putJsonArray("messages") {
+                messages.forEach { msg ->
+                    val segs = msg.toolCallJson?.let { raw ->
+                        runCatching { json.decodeFromString<List<MessageSegment>>(raw) }.getOrNull()
+                    }.orEmpty()
+                    add(buildJsonObject {
+                        put("message_id", msg.id)
+                        put("participant", msg.participant.name)
+                        put("status", msg.status.name)
+                        put("timestamp", msg.timestamp)
+                        put("text", OrchestrationPolicy.redactSensitive(msg.text).text)
+                        if (includeThoughts && !msg.thoughts.isNullOrBlank()) {
+                            put("thoughts", OrchestrationPolicy.redactSensitive(msg.thoughts!!).text)
+                        }
+                        if (includeTools && segs.isNotEmpty()) {
+                            putJsonArray("tool_calls") {
+                                segs.filter { it.type == "tool" }.forEach { seg ->
+                                    add(buildJsonObject {
+                                        seg.toolName?.let { put("tool_name", it) }
+                                        seg.toolState?.let { put("tool_state", it) }
+                                        seg.toolArgs?.let { put("tool_args", OrchestrationPolicy.redactSensitive(it).text) }
+                                        seg.toolResult?.let { put("tool_result", OrchestrationPolicy.redactSensitive(it).text) }
+                                        seg.errorCode?.let { put("error_code", it) }
+                                    })
+                                }
+                            }
+                        }
+                    })
+                }
+            }
+        }.toString()
     }
 
     suspend fun list(ctx: GenerationContext): List<SubagentSummary> {

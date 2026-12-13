@@ -34,6 +34,7 @@ class OrchestrationSettingsStore(
         val INCLUDE_THOUGHTS_DEFAULT = booleanPreferencesKey("orchestration_include_thoughts_default")
         val AUTO_RECOVER_ON_RESTART = booleanPreferencesKey("orchestration_auto_recover_on_restart")
         val NOTIFY_ON_AGENT_COMPLETION = booleanPreferencesKey("orchestration_notify_on_agent_completion")
+        val UNLIMITED_BUDGET_MODE = booleanPreferencesKey("orchestration_unlimited_budget_mode")
     }
 
     private val data = context.orchestrationDataStore.data
@@ -64,6 +65,10 @@ class OrchestrationSettingsStore(
 
     val notifyOnAgentCompletion: StateFlow<Boolean> = data
         .map { it[Keys.NOTIFY_ON_AGENT_COMPLETION] ?: false }
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
+    val unlimitedBudgetMode: StateFlow<Boolean> = data
+        .map { it[Keys.UNLIMITED_BUDGET_MODE] ?: false }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
     fun setEnabled(value: Boolean) {
@@ -104,5 +109,9 @@ class OrchestrationSettingsStore(
 
     fun setNotifyOnAgentCompletion(value: Boolean) {
         scope.launch { context.orchestrationDataStore.edit { it[Keys.NOTIFY_ON_AGENT_COMPLETION] = value } }
+    }
+
+    fun setUnlimitedBudgetMode(value: Boolean) {
+        scope.launch { context.orchestrationDataStore.edit { it[Keys.UNLIMITED_BUDGET_MODE] = value } }
     }
 }

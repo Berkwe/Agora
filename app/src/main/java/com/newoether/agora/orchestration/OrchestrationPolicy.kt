@@ -63,6 +63,7 @@ object OrchestrationPolicy {
         parent: OrchAgentEntity,
         requested: OrchAgentCapabilities,
         requestedBudgetTokens: Long,
+        unlimitedBudget: Boolean = false,
     ): Pair<OrchAgentCapabilities, Long> {
         val nextDepth = parent.depth + 1
         require(parent.depth == 0 || parent.canSpawn) {
@@ -106,8 +107,8 @@ object OrchestrationPolicy {
 
         // Budget clamping / validation against org and parent remaining budgets
         require(requestedBudgetTokens >= 0L) { "budget_tokens must be non-negative" }
-        var effectiveBudget = requestedBudgetTokens
-        if (parent.budgetTokens > 0L) {
+        var effectiveBudget = if (unlimitedBudget) 0L else requestedBudgetTokens
+        if (!unlimitedBudget && parent.budgetTokens > 0L) {
             val parentRemaining = (parent.budgetTokens - parent.spentTokens).coerceAtLeast(0L)
             require(parentRemaining > 0L) { "Parent agent '${parent.name}' has exhausted its token budget" }
             if (effectiveBudget == 0L || effectiveBudget > parentRemaining) {
@@ -117,7 +118,7 @@ object OrchestrationPolicy {
                 effectiveBudget = parentRemaining
             }
         }
-        if (org.budgetTokens > 0L) {
+        if (!unlimitedBudget && org.budgetTokens > 0L) {
             val orgRemaining = (org.budgetTokens - org.spentTokens).coerceAtLeast(0L)
             require(orgRemaining > 0L) { "Organization token budget (${org.budgetTokens}) is exhausted" }
             if (effectiveBudget > orgRemaining) {

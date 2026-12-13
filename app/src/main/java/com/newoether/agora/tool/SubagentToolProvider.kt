@@ -37,6 +37,14 @@ class SubagentToolProvider(private val manager: SubagentManager) : ToolProvider 
                 "timeout_ms" to ToolProperty("integer", "Wait budget, 1 to 300000 milliseconds; default 300000."),
             )),
             definition("agent_list", "List this conversation's subagents and their current status, including available errorText/errorCode for failed agents.", emptyMap()),
+            definition("agent_read_messages", "Read all chat messages (prompts, replies, tool calls, optional thoughts, and live streaming output) of an owned subagent.", mapOf(
+                "agent_id" to ToolProperty("string", "Subagent conversation ID."),
+                "include_live" to ToolProperty("boolean", "Include live streaming state (default true)."),
+                "include_thoughts" to ToolProperty("boolean", "Include reasoning/thoughts (default false)."),
+                "include_tools" to ToolProperty("boolean", "Include tool call segments (default true)."),
+                "full_history" to ToolProperty("boolean", "Return all messages without limit (default true)."),
+                "limit" to ToolProperty("integer", "Max recent messages when full_history=false (default 200)."),
+            ), listOf("agent_id")),
             definition("agent_stop", "Cancel a subagent's live generation and await durable Stop settlement.", mapOf(
                 "agent_id" to ToolProperty("string", "Subagent conversation ID."),
             ), listOf("agent_id")),
@@ -114,6 +122,15 @@ class SubagentToolProvider(private val manager: SubagentManager) : ToolProvider 
                 }.toString()
             }
             "agent_list" -> Json.encodeToString(manager.list(ctx))
+            "agent_read_messages" -> manager.readMessages(
+                id = string("agent_id"),
+                ctx = ctx,
+                includeLive = (args["include_live"] as? JsonPrimitive)?.booleanOrNull ?: true,
+                includeThoughts = (args["include_thoughts"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                includeTools = (args["include_tools"] as? JsonPrimitive)?.booleanOrNull ?: true,
+                fullHistory = (args["full_history"] as? JsonPrimitive)?.booleanOrNull ?: true,
+                limit = (args["limit"] as? JsonPrimitive)?.intOrNull ?: 200,
+            )
             "agent_stop" -> {
                 manager.stop(string("agent_id"), ctx)
                 "Subagent stopped"
@@ -137,6 +154,6 @@ class SubagentToolProvider(private val manager: SubagentManager) : ToolProvider 
         parameters = ToolParameters(properties = properties, required = required)))
 
     private companion object {
-        val NAMES = setOf("agent_spawn", "agent_configure", "agent_send_message", "agent_wait", "agent_list", "agent_stop", "agent_delete")
+        val NAMES = setOf("agent_spawn", "agent_configure", "agent_send_message", "agent_wait", "agent_list", "agent_read_messages", "agent_stop", "agent_delete")
     }
 }
