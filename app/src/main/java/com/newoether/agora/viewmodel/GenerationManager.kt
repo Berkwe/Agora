@@ -266,7 +266,7 @@ class GenerationManager(
             }
 
             if (output.currentStatus != MessageStatus.ERROR) {
-            val (currentPath, rawProviderConfig) = apiPathBuilder.build(
+            val (currentPath, rawProviderConfig) = apiPathBuilder.buildInitial(runId, pass,
                 GenerationApiPathRequest(
                     parentId = parentId,
                     conversationId = conversationId,

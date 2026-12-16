@@ -57,8 +57,7 @@ import kotlinx.coroutines.withContext
  * app settings surface; `ChatViewModel` and the settings pages both consume it
  * instead of re-exposing each setting individually.
  *
- * StateFlow initial values match the previous `ChatViewModel.stateIn` defaults
- * so observable behavior is unchanged.
+ * StateFlow initial values match the previous `ChatViewModel.stateIn` defaults.
  */
 class SettingsRepository(
     internal val settingsManager: SettingsManager,
@@ -163,7 +162,7 @@ class SettingsRepository(
     val autoUpdateCheck: StateFlow<Boolean> = publication.hot(settingsManager.autoUpdateCheck, true)
     val lastUpdateCheckTime: StateFlow<Long> = publication.hot(settingsManager.lastUpdateCheckTime, 0L)
     val modelSearchMethod: StateFlow<String> = publication.hot(settingsManager.modelSearchMethod, "keyword")
-    val attachmentMode: StateFlow<String> = publication.hot(settingsManager.attachmentMode, Constants.ATTACHMENT_MODE_SANDBOX_LINK)
+    val attachmentModes = publication.hot(settingsManager.attachmentModes, com.newoether.agora.data.AttachmentModes())
     val manualSearchMethod: StateFlow<String> = publication.hot(settingsManager.manualSearchMethod, "keyword")
     val embeddingModels: StateFlow<List<EmbeddingModelConfig>> = publication.hot(settingsManager.embeddingModels, emptyList())
     val activeEmbeddingModelId: StateFlow<String> = publication.hot(settingsManager.activeEmbeddingModelId, "")
@@ -185,6 +184,7 @@ class SettingsRepository(
         publication.hot(settingsManager.developerOptionsEnabled, false)
     val debugModelEnabled: StateFlow<Boolean> =
         publication.hot(settingsManager.debugModelEnabled, false)
+    val voicePhaseLabelEnabled: StateFlow<Boolean> = publication.hot(settingsManager.voicePhaseLabelEnabled, false)
     val shellEnabled: StateFlow<Boolean> = publication.hot(settingsManager.shellEnabled, false)
     val automationToolsEnabled: StateFlow<Boolean> = publication.hot(settingsManager.automationToolsEnabled, false)
     val exactExecutionEnabled: StateFlow<Boolean> = publication.hot(settingsManager.exactExecutionEnabled, false)
@@ -200,6 +200,7 @@ class SettingsRepository(
     val shellConfirmEnabled: StateFlow<Boolean> = publication.hot(settingsManager.shellConfirmEnabled, true)
     val askUserEnabled: StateFlow<Boolean> = publication.hot(settingsManager.askUserEnabled, true)
     val askUserTimeoutMinutes: StateFlow<Int> = publication.hot(settingsManager.askUserTimeoutMinutes, com.newoether.agora.data.DEFAULT_ASK_USER_TIMEOUT_MINUTES)
+    val plan = PlanSettings(settingsManager.plan, publication, scope)
     val todoEnabled: StateFlow<Boolean> = publication.hot(settingsManager.todoEnabled, true)
     val subagentToolsEnabled: StateFlow<Boolean> = publication.hot(settingsManager.subagentToolsEnabled, false)
     val subagentDeleteEnabled: StateFlow<Boolean> = publication.hot(settingsManager.subagentDeleteEnabled, false)
@@ -235,6 +236,7 @@ class SettingsRepository(
     val blurEffectsEnabled: StateFlow<Boolean> = publication.hot(settingsManager.blurEffectsEnabled, true)
     val reduceMotion: StateFlow<Boolean> = publication.hot(settingsManager.reduceMotion, false)
     val stickToBottom: StateFlow<Boolean> = publication.hot(settingsManager.stickToBottom, true)
+    val messageNavigation: StateFlow<Boolean> = publication.hot(settingsManager.messageNavigation, true)
     val parseInlineDollarMath: StateFlow<Boolean> = publication.hot(settingsManager.parseInlineDollarMath, false)
     val autoWrapCodeBlocks: StateFlow<Boolean> = publication.hot(settingsManager.autoWrapCodeBlocks, true)
     val codeBlockFontSizeSp: StateFlow<Int> = codeBlockFontSizeSpFlow()
@@ -618,7 +620,7 @@ class SettingsRepository(
     fun setAutoUpdateCheck(enabled: Boolean) = scope.launch { settingsManager.saveAutoUpdateCheck(enabled) }
     fun setLastUpdateCheckTime(time: Long) = scope.launch { settingsManager.saveLastUpdateCheckTime(time) }
     fun setModelSearchMethod(method: String) = scope.launch { settingsManager.saveModelSearchMethod(method) }
-    fun setAttachmentMode(mode: String) = scope.launch { settingsManager.saveAttachmentMode(mode) }
+    fun setAttachmentMode(type: String, link: Boolean) = scope.launch { settingsManager.saveAttachmentMode(type, link) }
     fun setManualSearchMethod(method: String) = scope.launch { settingsManager.saveManualSearchMethod(method) }
 
     /**
@@ -648,6 +650,7 @@ class SettingsRepository(
         scope.launch { settingsManager.saveDeveloperOptionsEnabled(enabled) }
     fun setDebugModelEnabled(enabled: Boolean) =
         scope.launch { settingsManager.saveDebugModelEnabled(enabled) }
+    fun setVoicePhaseLabelEnabled(enabled: Boolean) = scope.launch { settingsManager.saveVoicePhaseLabelEnabled(enabled) }
     fun setShellEnabled(enabled: Boolean) = scope.launch { settingsManager.saveShellEnabled(enabled) }
     fun setAutomationToolsEnabled(enabled: Boolean) = scope.launch { settingsManager.saveAutomationToolsEnabled(enabled) }
     fun setExactExecutionEnabled(enabled: Boolean) = scope.launch { settingsManager.saveExactExecutionEnabled(enabled) }
@@ -770,12 +773,8 @@ class SettingsRepository(
     suspend fun saveLastModelsFetchFingerprint(fingerprint: String) = settingsManager.saveLastModelsFetchFingerprint(fingerprint)
     suspend fun incrementMessagesSent() = settingsManager.incrementMessagesSent()
     suspend fun saveLocalChatModels(models: List<LocalChatModelConfig>) = settingsManager.saveLocalChatModels(models)
-    fun setLocalModelIdleRetentionMinutes(minutes: Int) = scope.launch {
-        settingsManager.saveLocalModelIdleRetentionMinutes(minutes)
-    }
-    fun setLocalLowContextModeEnabled(enabled: Boolean) = scope.launch {
-        settingsManager.saveLocalLowContextModeEnabled(enabled)
-    }
+    fun setLocalModelIdleRetentionMinutes(minutes: Int) = scope.launch { settingsManager.saveLocalModelIdleRetentionMinutes(minutes) }
+    fun setLocalLowContextModeEnabled(enabled: Boolean) = scope.launch { settingsManager.saveLocalLowContextModeEnabled(enabled) }
     fun setLocalInferenceThreads(threads: Int) = scope.launch { settingsManager.saveLocalInferenceThreads(threads) }
     fun setLocalKvCacheType(type: String) = scope.launch { settingsManager.saveLocalKvCacheType(type) }
     suspend fun saveEmbeddingModels(models: List<EmbeddingModelConfig>) = settingsManager.saveEmbeddingModels(models)

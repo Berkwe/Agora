@@ -14,11 +14,15 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+
+internal data class AcpResolvedModelConfig(
+    val modelId: String,
+    val thoughtLevel: String?,
+)
 
 /**
  * First-class Agora [LlmProvider] backed by Google Antigravity CLI (`agy acp`) via
@@ -41,6 +45,7 @@ class AcpLlmProvider(
     override val nativeTextParsingAuthoritative: Boolean = true
 
     private val conversationSessions = ConcurrentHashMap<String, String>()
+    private val availableModelsByBridge = ConcurrentHashMap<String, Set<String>>()
 
     override suspend fun fetchModels(apiKey: String, baseUrl: String?): List<String> {
         val url = baseUrl?.takeIf { it.isNotBlank() } ?: defaultBaseUrl
@@ -56,9 +61,12 @@ class AcpLlmProvider(
             )
             extractRpcError(sessResp)?.let { throw IllegalStateException(it) }
             val result = sessResp["result"]?.jsonObject ?: return emptyList()
-            AcpProtocolCodec.parseAvailableModels(result).map { it.modelId }
+            val rawIds = AcpProtocolCodec.parseAvailableModels(result).map { it.modelId }
+            if (rawIds.isNotEmpty()) {
+                availableModelsByBridge[url] = rawIds.toSet()
+            }
+            deduplicateModelIds(rawIds)
         } finally {
-            streamingPromptActive = false
             client.close()
         }
     }
@@ -126,6 +134,7 @@ class AcpLlmProvider(
             // Reuse existing linear ACP session when available; create a clean new session otherwise.
             val existingAcpId = conversationSessions[sessionKey]
             var isFreshSession = false
+            var sessionAvailableModels: Set<String> = availableModelsByBridge[bridgeUrl].orEmpty()
             val acpSessionId = if (existingAcpId != null) {
                 val loadResp = runCatching {
                     client.sendRequest(
@@ -141,20 +150,37 @@ class AcpLlmProvider(
                     )
                 }.getOrNull()
                 if (loadResp != null && extractRpcError(loadResp) == null) {
+                    val loadedModels = loadResp["result"]?.jsonObject
+                        ?.let { AcpProtocolCodec.parseAvailableModels(it).map { m -> m.modelId }.toSet() }
+                        .orEmpty()
+                    if (loadedModels.isNotEmpty()) {
+                        sessionAvailableModels = loadedModels
+                        availableModelsByBridge[bridgeUrl] = loadedModels
+                    }
                     existingAcpId
                 } else {
                     isFreshSession = true
-                    createNewSession(client, mcpServers)
+                    val (newId, newModels) = createNewSession(client, mcpServers)
+                    if (newModels.isNotEmpty()) {
+                        sessionAvailableModels = newModels
+                        availableModelsByBridge[bridgeUrl] = newModels
+                    }
+                    newId
                 }
             } else {
                 isFreshSession = true
-                createNewSession(client, mcpServers)
+                val (newId, newModels) = createNewSession(client, mcpServers)
+                if (newModels.isNotEmpty()) {
+                    sessionAvailableModels = newModels
+                    availableModelsByBridge[bridgeUrl] = newModels
+                }
+                newId
             }
             activeAcpSessionId = acpSessionId
             conversationSessions[sessionKey] = acpSessionId
 
-            // Configure selected model & thinking level if specified.
-            applyModelAndThinkingConfig(client, acpSessionId, config)
+            // Configure selected model & thinking level from Agora's settings.
+            applyModelAndThinkingConfig(client, acpSessionId, config, sessionAvailableModels)
 
             // Build prompt blocks from the latest user turn (+ concise active context on fresh session).
             val promptBlocks = buildPromptBlocks(messages, config, includeSystemContext = isFreshSession)
@@ -187,53 +213,61 @@ class AcpLlmProvider(
                 ),
             )
         } finally {
+            streamingPromptActive = false
             client.close()
         }
-
     }
 
     private suspend fun createNewSession(
         client: AcpClient,
         mcpServers: List<AcpMcpServerSpec>,
-    ): String {
+    ): Pair<String, Set<String>> {
         val resp = client.sendRequest(
             { id -> AcpProtocolCodec.buildSessionNewRequest(id, cwd = defaultCwd, mcpServers = mcpServers) },
             timeoutMs = 25_000L,
         )
         extractRpcError(resp)?.let { throw IllegalStateException(it) }
-        return resp["result"]?.jsonObject?.get("sessionId")?.jsonPrimitive?.contentOrNull
+        val result = resp["result"]?.jsonObject
+        val sessionId = result?.get("sessionId")?.jsonPrimitive?.contentOrNull
             ?: throw IllegalStateException("ACP session/new returned no sessionId")
+        val available = result.let { AcpProtocolCodec.parseAvailableModels(it).map { m -> m.modelId }.toSet() }
+        return sessionId to available
     }
 
     private suspend fun applyModelAndThinkingConfig(
         client: AcpClient,
         acpSessionId: String,
         config: ProviderConfig,
+        availableModels: Set<String>,
     ) {
         val rawModel = config.modelId.substringAfterLast(':').trim()
-        if (rawModel.isNotBlank()) {
-            val baseModel = stripThinkingSuffix(rawModel)
+        if (rawModel.isBlank()) return
+
+        val resolved = resolveModelAndThinkingConfig(
+            rawModel = rawModel,
+            thinkingEnabled = config.thinkingEnabled,
+            thinkingLevel = config.thinkingLevel,
+            availableModels = availableModels,
+        )
+        runCatching {
+            client.sendRequest(
+                { id -> AcpProtocolCodec.buildSetConfigOptionRequest(id, acpSessionId, "model", resolved.modelId) },
+                timeoutMs = 10_000L,
+            )
+        }
+        resolved.thoughtLevel?.let { level ->
             runCatching {
                 client.sendRequest(
-                    { id -> AcpProtocolCodec.buildSetConfigOptionRequest(id, acpSessionId, "model", baseModel) },
+                    { id ->
+                        AcpProtocolCodec.buildSetConfigOptionRequest(
+                            id,
+                            acpSessionId,
+                            "thought_level",
+                            level,
+                        )
+                    },
                     timeoutMs = 10_000L,
                 )
-            }
-            val inferredLevel = extractThinkingSuffix(rawModel) ?: normalizeThinkingLevel(config.thinkingLevel)
-            if (inferredLevel != null) {
-                runCatching {
-                    client.sendRequest(
-                        { id ->
-                            AcpProtocolCodec.buildSetConfigOptionRequest(
-                                id,
-                                acpSessionId,
-                                "thought_level",
-                                inferredLevel,
-                            )
-                        },
-                        timeoutMs = 10_000L,
-                    )
-                }
             }
         }
     }
@@ -344,29 +378,90 @@ class AcpLlmProvider(
         return if (code.isNotBlank()) "ACP error ($code): $message" else message
     }
 
-    private fun stripThinkingSuffix(modelId: String): String =
-        modelId.removeSuffix("-xhigh").removeSuffix("-high").removeSuffix("-medium").removeSuffix("-low")
-
-    private fun extractThinkingSuffix(modelId: String): String? = when {
-        modelId.endsWith("-xhigh") -> "xhigh"
-        modelId.endsWith("-high") -> "high"
-        modelId.endsWith("-medium") -> "medium"
-        modelId.endsWith("-low") -> "low"
-        else -> null
-    }
-
-    private fun normalizeThinkingLevel(level: String): String? = when (level.lowercase()) {
-        "low" -> "low"
-        "medium" -> "medium"
-        "high" -> "high"
-        "extra", "xhigh", "max" -> "xhigh"
-        else -> null
-    }
-
     private fun guessImageMime(fileName: String): String = when (fileName.substringAfterLast('.').lowercase()) {
         "png" -> "image/png"
         "webp" -> "image/webp"
         "gif" -> "image/gif"
         else -> "image/jpeg"
+    }
+
+    internal companion object {
+        private val LEVEL_FALLBACK_ORDER = listOf("low", "medium", "high", "xhigh")
+
+        fun deduplicateModelIds(rawModelIds: List<String>): List<String> =
+            rawModelIds.map { stripThinkingSuffix(it.trim()) }.filter { it.isNotBlank() }.distinct()
+
+        fun resolveModelAndThinkingConfig(
+            rawModel: String,
+            thinkingEnabled: Boolean,
+            thinkingLevel: String,
+            availableModels: Set<String> = emptySet(),
+        ): AcpResolvedModelConfig {
+            val baseModel = stripThinkingSuffix(rawModel.trim())
+            val explicitSuffix = extractThinkingSuffix(rawModel.trim())
+            val hasBareModel = availableModels.contains(baseModel)
+            val hasSuffixedVariants = availableModels.any { it.startsWith("$baseModel-") && extractThinkingSuffix(it) != null }
+
+            val targetLevel = when {
+                explicitSuffix != null -> explicitSuffix
+                !thinkingEnabled -> if (hasBareModel && !hasSuffixedVariants) null else "low"
+                else -> normalizeThinkingLevel(thinkingLevel) ?: "low"
+            }
+
+            val resolvedModelId = when {
+                targetLevel == null -> baseModel
+                availableModels.contains("$baseModel-$targetLevel") -> "$baseModel-$targetLevel"
+                hasBareModel -> baseModel
+                hasSuffixedVariants -> pickClosestSuffixedVariant(baseModel, targetLevel, availableModels) ?: baseModel
+                else -> baseModel
+            }
+
+            val resolvedThoughtLevel = when {
+                targetLevel == null -> null
+                resolvedModelId != baseModel -> extractThinkingSuffix(resolvedModelId) ?: targetLevel
+                else -> targetLevel
+            }
+
+            return AcpResolvedModelConfig(
+                modelId = resolvedModelId,
+                thoughtLevel = resolvedThoughtLevel,
+            )
+        }
+
+        private fun pickClosestSuffixedVariant(
+            baseModel: String,
+            targetLevel: String,
+            availableModels: Set<String>,
+        ): String? {
+            val targetIdx = LEVEL_FALLBACK_ORDER.indexOf(targetLevel).coerceAtLeast(0)
+            for (idx in targetIdx downTo 0) {
+                val candidate = "$baseModel-${LEVEL_FALLBACK_ORDER[idx]}"
+                if (availableModels.contains(candidate)) return candidate
+            }
+            for (idx in (targetIdx + 1) until LEVEL_FALLBACK_ORDER.size) {
+                val candidate = "$baseModel-${LEVEL_FALLBACK_ORDER[idx]}"
+                if (availableModels.contains(candidate)) return candidate
+            }
+            return null
+        }
+
+        fun stripThinkingSuffix(modelId: String): String =
+            modelId.removeSuffix("-xhigh").removeSuffix("-high").removeSuffix("-medium").removeSuffix("-low")
+
+        fun extractThinkingSuffix(modelId: String): String? = when {
+            modelId.endsWith("-xhigh") -> "xhigh"
+            modelId.endsWith("-high") -> "high"
+            modelId.endsWith("-medium") -> "medium"
+            modelId.endsWith("-low") -> "low"
+            else -> null
+        }
+
+        fun normalizeThinkingLevel(level: String): String? = when (level.trim().lowercase()) {
+            "minimal", "min", "low", "quick", "fast" -> "low"
+            "medium", "balanced", "balance" -> "medium"
+            "high", "deep" -> "high"
+            "extra", "xhigh", "x-high", "extra-high", "extreme", "max", "maximum" -> "xhigh"
+            else -> null
+        }
     }
 }

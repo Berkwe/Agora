@@ -3,14 +3,17 @@ package com.newoether.agora.data.local.migration
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-/**
- * Adds native multi-agent orchestration tables:
- * orgs (with E-Stop fencing epoch), persistent agent identities/budgets, dynamic groups,
- * idempotent 2-phase inter-agent mailbox, lease-based task DAG, versioned blackboard artifacts,
- * dynamic event subscriptions, append-only orchestration event log, and resource locks.
- */
-val MIGRATION_49_50 = object : Migration(49, 50) {
-    override fun migrate(db: SupportSQLiteDatabase) {
+internal fun ensureColumnExists(db: SupportSQLiteDatabase, table: String, column: String, sqlType: String) {
+    db.query("PRAGMA table_info($table)").use { columns ->
+        val name = columns.getColumnIndexOrThrow("name")
+        while (columns.moveToNext()) {
+            if (columns.getString(name) == column) return
+        }
+    }
+    db.execSQL("ALTER TABLE $table ADD COLUMN $column $sqlType")
+}
+
+internal fun ensureOrchestrationTables(db: SupportSQLiteDatabase) {
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS `orch_orgs` (
@@ -247,5 +250,12 @@ val MIGRATION_49_50 = object : Migration(49, 50) {
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_orch_resource_locks_rootConversationId_resourcePath` ON `orch_resource_locks` (`rootConversationId`, `resourcePath`)")
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_orch_resource_locks_ownerAgentId` ON `orch_resource_locks` (`ownerAgentId`)")
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_orch_resource_locks_leaseExpiresAt` ON `orch_resource_locks` (`leaseExpiresAt`)")
+}
+
+/** Adds responseDetailsJson and native multi-agent orchestration tables idempotently. */
+val MIGRATION_49_50 = object : Migration(49, 50) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        ensureColumnExists(db, "messages", "responseDetailsJson", "TEXT")
+        ensureOrchestrationTables(db)
     }
 }

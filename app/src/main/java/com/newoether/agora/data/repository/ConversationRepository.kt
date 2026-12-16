@@ -23,6 +23,7 @@ import com.newoether.agora.data.local.ProviderContextTopologySnapshot
 import com.newoether.agora.data.local.RunEntity
 import com.newoether.agora.data.local.RunGraphCommit
 import com.newoether.agora.data.local.SemanticIndexLedgerEntity
+import com.newoether.agora.data.local.SemanticLedgerStateRow
 import com.newoether.agora.data.local.SemanticModelSnapshot
 import com.newoether.agora.data.local.ToolRoundCommit
 import com.newoether.agora.data.local.commitSemanticEmbedding
@@ -188,6 +189,12 @@ class ConversationRepository(
 
     suspend fun touchConversationData(conversationId: String): Boolean =
         chatDao.touchConversationData(conversationId, System.currentTimeMillis()) == 1
+
+    internal suspend fun recordInputPlan(
+        conversationId: String, runId: String, pass: Int, messageId: String, snapshot: String,
+    ): Boolean = chatDao.recordInputPlan(
+        conversationId, runId, pass, messageId, snapshot, System.currentTimeMillis(),
+    )
 
     var prepareConversationDeletion: suspend (String) -> Unit = {}
 
@@ -548,7 +555,9 @@ class ConversationRepository(
         messageId: String,
         modelName: String,
         expectedSelections: Map<String?, String>,
+        planSnapshotJson: String? = null,
     ): MessageEntity = chatDao.beginRecompactContextCompact(
+        planSnapshotJson = planSnapshotJson,
         replacementRun = replacementRun,
         messageId = messageId,
         modelName = modelName,
@@ -632,6 +641,9 @@ class ConversationRepository(
         if (modelIds.isEmpty()) emptyList() else checkNotNull(database) {
             "Semantic ledger reads require the production database"
         }.semanticIndexDao().getLedgers(modelIds)
+    fun observeSemanticLedgerStates(): Flow<List<SemanticLedgerStateRow>> =
+        checkNotNull(database) { "Semantic ledger observation requires the production database" }
+            .semanticIndexDao().observeLedgerStates()
     suspend fun deleteSemanticModel(modelId: String) {
         checkNotNull(database) { "Semantic model deletion requires the production database" }
             .deleteSemanticModel(modelId)
@@ -741,17 +753,13 @@ class ConversationRepository(
     }
 
     /** Enqueues exact paths whose non-draft owner has already been settled by the caller. */
-    suspend fun deleteUnreferencedDraftAttachmentFiles(
-        attachments: List<SelectedAttachment>,
-    ) {
+    suspend fun deleteUnreferencedDraftAttachmentFiles(attachments: List<SelectedAttachment>) {
         var scheduled = false
         withDatabaseTransaction {
             scheduled = enqueueAttachmentDebt(attachments.reclaimablePaths())
         }
         if (scheduled) scheduleMaintenance()
-        AttachmentFiles.deleteEmptySandboxParents(
-            attachments.filter { it.storage.reclaimWhenAbandoned },
-        )
+        AttachmentFiles.deleteEmptySandboxParents(attachments.filter { it.storage.reclaimWhenAbandoned })
     }
 
     internal suspend fun <T> withSemanticTransaction(
@@ -780,9 +788,8 @@ class ConversationRepository(
     internal suspend fun enqueueAttachmentDebt(paths: Collection<String>): Boolean =
         enqueueDebt(MaintenanceDebtEntity.KIND_ATTACHMENT_ORPHANS, paths)
 
-    internal suspend fun enqueueAttachmentReconcile(): Boolean = enqueueAttachmentDebt(
-        listOf(MaintenanceDebtEntity.RECONCILE_IDENTITY),
-    )
+    internal suspend fun enqueueAttachmentReconcile(): Boolean =
+        enqueueAttachmentDebt(listOf(MaintenanceDebtEntity.RECONCILE_IDENTITY))
 
     private companion object {
         const val ATTACHMENT_REFERENCE_PAGE_SIZE = 128

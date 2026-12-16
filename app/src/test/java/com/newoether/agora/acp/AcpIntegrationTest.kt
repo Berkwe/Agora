@@ -11,11 +11,95 @@ import com.newoether.agora.model.Participant
 import com.newoether.agora.tool.ToolExecutionResult
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AcpIntegrationTest {
+
+    @Test
+    fun deduplicateModelIdsStripsThinkingSuffixesAndPreservesOrder() {
+        val raw = listOf(
+            "gemini-4-hydrogen-low",
+            "gemini-4-hydrogen-medium",
+            "gemini-4-hydrogen-high",
+            "gemini-4-hydrogen-xhigh",
+            "gemini-4-neon-low",
+            "gemini-4-neon-high",
+            "gemini-2.5-flash",
+        )
+        assertEquals(
+            listOf("gemini-4-hydrogen", "gemini-4-neon", "gemini-2.5-flash"),
+            AcpLlmProvider.deduplicateModelIds(raw),
+        )
+    }
+
+    @Test
+    fun resolveModelAndThinkingConfigMapsAgoraThinkingControlsToAgySlugs() {
+        val available = setOf(
+            "gemini-4-hydrogen-low",
+            "gemini-4-hydrogen-medium",
+            "gemini-4-hydrogen-high",
+            "gemini-4-hydrogen-xhigh",
+            "gemini-4-neon-low",
+            "gemini-4-neon-high",
+            "gemini-2.5-flash",
+        )
+
+        // Thinking off on always-on thinking model -> defaults to lowest level ("low")
+        assertEquals(
+            AcpResolvedModelConfig(modelId = "gemini-4-hydrogen-low", thoughtLevel = "low"),
+            AcpLlmProvider.resolveModelAndThinkingConfig(
+                rawModel = "gemini-4-hydrogen",
+                thinkingEnabled = false,
+                thinkingLevel = "high",
+                availableModels = available,
+            ),
+        )
+
+        // Thinking on with high -> matches suffixed slug
+        assertEquals(
+            AcpResolvedModelConfig(modelId = "gemini-4-hydrogen-high", thoughtLevel = "high"),
+            AcpLlmProvider.resolveModelAndThinkingConfig(
+                rawModel = "gemini-4-hydrogen",
+                thinkingEnabled = true,
+                thinkingLevel = "high",
+                availableModels = available,
+            ),
+        )
+
+        // Thinking on with max -> maps to xhigh, falls back to high if xhigh unavailable
+        assertEquals(
+            AcpResolvedModelConfig(modelId = "gemini-4-hydrogen-xhigh", thoughtLevel = "xhigh"),
+            AcpLlmProvider.resolveModelAndThinkingConfig(
+                rawModel = "gemini-4-hydrogen",
+                thinkingEnabled = true,
+                thinkingLevel = "max",
+                availableModels = available,
+            ),
+        )
+        assertEquals(
+            AcpResolvedModelConfig(modelId = "gemini-4-neon-high", thoughtLevel = "high"),
+            AcpLlmProvider.resolveModelAndThinkingConfig(
+                rawModel = "gemini-4-neon",
+                thinkingEnabled = true,
+                thinkingLevel = "xhigh",
+                availableModels = available,
+            ),
+        )
+
+        // Bare non-thinking model with thinking disabled -> no forced thought_level
+        val bareOff = AcpLlmProvider.resolveModelAndThinkingConfig(
+            rawModel = "gemini-2.5-flash",
+            thinkingEnabled = false,
+            thinkingLevel = "medium",
+            availableModels = available,
+        )
+        assertEquals("gemini-2.5-flash", bareOff.modelId)
+        assertNull(bareOff.thoughtLevel)
+    }
 
     @Test
     fun localMcpServerExposesBoundAgoraToolsAndExecutesThem() = runBlocking {

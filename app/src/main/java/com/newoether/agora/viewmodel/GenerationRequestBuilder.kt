@@ -15,6 +15,7 @@ import com.newoether.agora.data.PredefinedVariables
 import com.newoether.agora.data.SystemPromptEntry
 import com.newoether.agora.data.providerDisplayName
 import com.newoether.agora.data.isResponsesApiEnabledForProvider
+import com.newoether.agora.data.supportsDeepSeekSearch
 import com.newoether.agora.data.isAnthropicCacheEnabledForProvider
 import com.newoether.agora.data.anthropicCacheTtlForProvider
 import com.newoether.agora.data.isPromptCacheKeyEnabledForProvider
@@ -384,6 +385,8 @@ class GenerationRequestBuilder(
             generationConfig = compactGenerationConfig,
             providerInstances = providerInstances,
             generationContext = compactGenerationContext.copy(
+                planAfterCompact = context.planAfterCompact,
+                plan = conversation?.planSnapshot(),
                 webSearchApiKeys = context.webSearchApiKeys.toMap(),
                 shellDevices = context.shellDevices.toList(),
             ),
@@ -405,6 +408,7 @@ class GenerationRequestBuilder(
             selectedModelId = selectedModelId,
             config = adjustedConfig,
             context = context.copy(
+                plan = conversation?.planSnapshot(),
                 automationCaller = automationCaller,
                 subagentToolsEnabled = context.subagentToolsEnabled && !isSubagent,
                 accessPastConversations = context.accessPastConversations && !isSubagent,
@@ -466,6 +470,7 @@ class GenerationRequestBuilder(
         val conversation = convRepo.getConversation(conversationId)
         val isSubagent = conversation?.parentConversationId != null
         val projectionContext = context.copy(
+            plan = conversation?.planSnapshot(),
             subagentToolsEnabled = context.subagentToolsEnabled && !isSubagent,
             accessPastConversations = context.accessPastConversations && !isSubagent,
             webSearchApiKeys = context.webSearchApiKeys.toMap(),
@@ -530,6 +535,9 @@ class GenerationRequestBuilder(
         )
         val apiModelId = ModelId.parse(providerRegistry.canonicalModelId(modelId)).modelName
         val phoneConfig = settings.phoneUse.value
+        val thinking = effectiveSettings.thinkingEnabled ?: settings.thinkingEnabled.value
+        val deepSeekSearch = supportsDeepSeekSearch(providerName) && thinking &&
+            com.newoether.agora.api.openai.supportsDeepSeekWebSearch(apiModelId)
         val config = GenerationConfig(
             anthropicCacheEnabled = isAnthropicCacheEnabledForProvider(providerName, cacheEnabled, cacheProviders),
             anthropicCacheTtl = anthropicCacheTtlForProvider(providerName, cacheTtl, cacheProviders),
@@ -545,7 +553,7 @@ class GenerationRequestBuilder(
             else effectiveSettings.codeExecutionEnabled ?: settings.codeExecutionEnabled.value,
             googleSearchEnabled = if (lowContextModeEnabled) false
             else effectiveSettings.googleSearchEnabled ?: settings.googleSearchEnabled.value,
-            thinkingEnabled = effectiveSettings.thinkingEnabled ?: settings.thinkingEnabled.value,
+            thinkingEnabled = thinking,
             thinkingLevel = effectiveSettings.thinkingLevel ?: settings.thinkingLevel.value,
             thinkingBudgetEnabled = effectiveSettings.thinkingBudgetEnabled ?: settings.thinkingBudgetEnabled.value,
             thinkingBudgetTokens = effectiveSettings.thinkingBudgetTokens ?: settings.thinkingBudgetTokens.value,
@@ -554,12 +562,12 @@ class GenerationRequestBuilder(
                 value = effectiveSettings.openAiServiceTier,
                 responsesApiEnabled = responsesApiEnabled,
                 modelId = apiModelId,
-                officialProvider = providerName == Constants.PROVIDER_OPENAI,
+                officialProvider = providerName in setOf(Constants.PROVIDER_OPENAI, Constants.PROVIDER_CHATGPT),
             ),
             responsesApiEnabled = responsesApiEnabled,
             openAiWebSearchEnabled =
                 !lowContextModeEnabled &&
-                    effectiveSettings.openAiWebSearchEnabled == true && responsesApiEnabled,
+                    effectiveSettings.openAiWebSearchEnabled == true && (responsesApiEnabled || deepSeekSearch),
             baseUrl = providerRegistry.getEffectiveBaseUrl(providerName),
             userPrepend = resolvedUserPrepend,
             userPostpend = resolvedUserPostpend,
@@ -584,6 +592,8 @@ class GenerationRequestBuilder(
             automationCaller = automationCaller,
             conversationId = currentId,
             todoEnabled = settings.todoEnabled.value,
+            goalEnabled = settings.plan.goalEnabled.value,
+            planAfterCompact = settings.plan.planAfterCompact.value && !lowContextModeEnabled,
             subagentToolsEnabled = settings.subagentToolsEnabled.value,
             subagentDeleteEnabled = settings.subagentDeleteEnabled.value,
             enabledModelIds = enabledModelIds.sorted(),
@@ -688,6 +698,15 @@ class GenerationRequestBuilder(
         // once per Run, rather than re-read on every Provider pass.
         val activeMemory = withContext(Dispatchers.IO) { memoryManager.getActiveMemory() }
         // The skill catalog is frozen with it, once per Run.
+        val usesMemoryCatalog = entry != null && sequenceOf(
+            entry.resolvedSystemItems, entry.resolvedUserItems, entry.resolvedAssistantItems,
+        ).any { items -> items.any {
+            it.type == com.newoether.agora.data.PromptItemType.PREDEFINED &&
+                it.value == PredefinedVariables.MEMORY_CATALOG
+        } }
+        val memoryCatalog = if (usesMemoryCatalog && settings.accessSavedMemories.value &&
+            "memory" !in buildEffectiveConversationSettings(currentId).disabledToolGroups.orEmpty()
+        ) withContext(Dispatchers.IO) { memoryManager.catalog() } else ""
         val skillCatalog = if (settings.accessSkills.value) skillManager.catalog() else ""
         GenerationPromptTemplate(
             systemItems = entry?.resolvedSystemItems?.toList().orEmpty(),
@@ -696,6 +715,7 @@ class GenerationRequestBuilder(
             assistantItems = entry?.resolvedAssistantItems?.toList()
                 ?: PredefinedVariables.normalizeMessageTemplate(emptyList()),
             activeMemory = activeMemory,
+            memoryCatalog = memoryCatalog,
             skillCatalog = skillCatalog,
         )
     }

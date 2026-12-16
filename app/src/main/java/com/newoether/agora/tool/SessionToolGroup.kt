@@ -48,7 +48,7 @@ internal enum class SessionToolGroup(val id: String, val linked: Boolean = false
             is WebSearchToolProvider -> WEB
             is ShellToolProvider -> TERMINAL
             is ImageGenToolProvider -> IMAGE
-            is TodoToolProvider -> TODO
+            is TodoToolProvider, is GoalToolProvider -> TODO
             is PhoneToolProvider -> PHONE
             is SubagentToolProvider -> SUBAGENT
             is OrchestrationToolProvider -> ORCHESTRATION
@@ -71,7 +71,7 @@ internal fun SessionToolGroup.featureEnabled(
     SessionToolGroup.WEB -> context.webSearchEnabled
     SessionToolGroup.TERMINAL -> context.shellEnabled
     SessionToolGroup.IMAGE -> context.imageGenEnabled
-    SessionToolGroup.TODO -> context.todoEnabled
+    SessionToolGroup.TODO -> context.todoEnabled || context.goalEnabled
     SessionToolGroup.PHONE -> context.phoneEnabled
     SessionToolGroup.SUBAGENT -> context.subagentToolsEnabled
     SessionToolGroup.ORCHESTRATION -> context.orchestrationRootId != null || context.subagentToolsEnabled
