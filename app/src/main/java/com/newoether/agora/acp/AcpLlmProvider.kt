@@ -58,6 +58,7 @@ class AcpLlmProvider(
             val result = sessResp["result"]?.jsonObject ?: return emptyList()
             AcpProtocolCodec.parseAvailableModels(result).map { it.modelId }
         } finally {
+            streamingPromptActive = false
             client.close()
         }
     }
@@ -83,6 +84,7 @@ class AcpLlmProvider(
         }.getOrDefault(emptyList())
 
         var activeAcpSessionId: String? = null
+        var streamingPromptActive = false
         val client = AcpClient(
             wsUrl = bridgeUrl,
             bearerToken = config.apiKey,
@@ -106,7 +108,7 @@ class AcpLlmProvider(
                 }
             },
             onNotification = { method, params ->
-                if (method == "session/update" && params != null) {
+                if (streamingPromptActive && method == "session/update" && params != null) {
                     val update = params["update"] as? JsonObject ?: return@AcpClient
                     mapSessionUpdate(update)?.let { send(it) }
                 }
@@ -156,6 +158,7 @@ class AcpLlmProvider(
 
             // Build prompt blocks from the latest user turn (+ concise active context on fresh session).
             val promptBlocks = buildPromptBlocks(messages, config, includeSystemContext = isFreshSession)
+            streamingPromptActive = true
             val promptResp = client.sendRequest(
                 { id -> AcpProtocolCodec.buildPromptRequest(id, acpSessionId, promptBlocks) },
                 timeoutMs = 600_000L,
