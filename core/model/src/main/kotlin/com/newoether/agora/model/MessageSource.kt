@@ -30,6 +30,7 @@ data class MessageSource(
         @SerialName("loop") LOOP,
         @SerialName("ask_user") ASK_USER,
         @SerialName("subagent") SUBAGENT,
+        @SerialName("orchestration") ORCHESTRATION,
     }
 
     /** One asked question. A null [answer] means the user left it unanswered. */
@@ -68,6 +69,7 @@ data class MessageSource(
     companion object {
         val TASK = MessageSource(Kind.TASK)
         val LOOP = MessageSource(Kind.LOOP)
+        val ORCHESTRATION = MessageSource(Kind.ORCHESTRATION)
 
         /** Stored text for a skipped question; the UI shows its own localized label instead. */
         const val NO_ANSWER = "(No answer)"
@@ -82,6 +84,7 @@ data class MessageSource(
             "task" -> TASK
             "loop" -> LOOP
             "subagent" -> MessageSource(Kind.SUBAGENT)
+            "orchestration" -> ORCHESTRATION
             else -> null
         }
 

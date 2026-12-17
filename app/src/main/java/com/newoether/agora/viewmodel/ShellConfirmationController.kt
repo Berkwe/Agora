@@ -95,6 +95,17 @@ class ShellConfirmationController internal constructor(
             ConfirmationOutcome.ALLOWED
     }
 
+    /** Forces user confirmation regardless of the global shell-confirm toggle (for ASK_ON_WRITE / MCP ASK). */
+    suspend fun confirmForce(
+        server: String,
+        summary: String,
+        conversationId: String? = null,
+        detail: ShellActionDetail? = null,
+        description: String = "",
+    ): Boolean =
+        prompt(PendingShellCommand(0, server, summary, CompletableDeferred(), conversationId, detail, description)) ==
+            ConfirmationOutcome.ALLOWED
+
     /**
      * Asks before a phone_claim. Gated by Phone Use's own setting rather than the shell one, and
      * trusted separately, so "always allow" on a shell server never admits phone control.

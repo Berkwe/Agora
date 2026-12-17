@@ -4,7 +4,15 @@ import com.newoether.agora.data.local.ChatEntity
 import com.newoether.agora.data.repository.*
 import com.newoether.agora.model.RunEffectIdentity
 import com.newoether.agora.model.SubagentCompletion
+import com.newoether.agora.data.ConversationSettings
+import com.newoether.agora.model.AgentMcpPolicy
+import com.newoether.agora.model.AgentPermissionProfile
 import com.newoether.agora.model.SubagentSummary
+import com.newoether.agora.orchestration.AgentControlConfigStore
+import com.newoether.agora.orchestration.AgentControlOverride
+import com.newoether.agora.orchestration.OrchestrationPolicy
+import com.newoether.agora.model.MessageSegment
+import kotlinx.serialization.json.*
 import com.newoether.agora.util.DebugLog
 import com.newoether.agora.viewmodel.ConversationStateRegistry
 import com.newoether.agora.viewmodel.GenerationContext
@@ -45,11 +53,18 @@ class SubagentManager(
     }
 
     private val jobs = conversations.subagentJobs
+    internal val controlStore = AgentControlConfigStore()
     private val deliveryMonitor = Any()
     private val deliveries = mutableMapOf<String, Job>()
     private val dirtyParents = mutableSetOf<String>()
 
-    suspend fun spawn(name: String, modelId: String, task: String, ctx: GenerationContext): String {
+    suspend fun spawn(
+        name: String,
+        modelId: String,
+        task: String,
+        ctx: GenerationContext,
+        controlOverride: AgentControlOverride? = null,
+    ): String {
         val identity = authorized(ctx)
         require(name.isNotBlank() && task.isNotBlank()) { "name and task are required" }
         require(modelId in ctx.subagentModelIds.orEmpty()) {
@@ -69,13 +84,64 @@ class SubagentManager(
         val releaseAdmission = coordinator.reserveSubagentGeneration(parent.id, id)
         try {
             scope.coroutineContext.ensureActive()
+            val policies = runCatching { settings.agentPolicies }.getOrNull()
+            val baseChildSettings = settings.conversationSettings.value[parent.id] ?: ConversationSettings()
+            val effectiveThinking = controlOverride?.thinkingLevel
+                ?: runCatching { policies?.subagentThinkingLevel?.value }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+            val effectiveChildSettings = baseChildSettings.copy(
+                thinkingLevel = effectiveThinking ?: baseChildSettings.thinkingLevel,
+                thinkingEnabled = effectiveThinking?.let { !it.equals("off", ignoreCase = true) }
+                    ?: baseChildSettings.thinkingEnabled,
+                disabledToolGroups = controlOverride?.disabledToolGroups?.let {
+                    baseChildSettings.disabledToolGroups.orEmpty() + it
+                } ?: baseChildSettings.disabledToolGroups,
+            )
+            val hasMcpScope = ctx.mcpToolsEnabled || ctx.mcpAccessPolicy != null || controlOverride?.mcpAccessPolicy != null
+            val effectiveMcp: AgentMcpPolicy? = if (hasMcpScope) {
+                val parentMcp = ctx.mcpAccessPolicy
+                    ?: runCatching { policies?.effectiveMainMcpPolicy() }.getOrNull()
+                    ?: AgentMcpPolicy(enabled = ctx.mcpToolsEnabled)
+                controlOverride?.mcpAccessPolicy?.let {
+                    AgentMcpPolicy.restrictByParent(parentMcp, it)
+                } ?: runCatching { policies?.effectiveSubagentMcpPolicy() }.getOrNull()
+                    ?: AgentMcpPolicy.DISABLED
+            } else {
+                null
+            }
+            val defaultSubPerm = runCatching { policies?.subagentPermissionProfile?.value }.getOrNull()
+                ?.takeIf { it in AgentPermissionProfile.entries }
+                ?: ctx.permissionProfile
+            val effectivePermission = controlOverride?.permissionProfile?.let {
+                AgentPermissionProfile.restrictByParent(ctx.permissionProfile, it)
+            } ?: AgentPermissionProfile.restrictByParent(ctx.permissionProfile, defaultSubPerm)
+            val childCtx = ctx.copy(
+                thinkingLevelOverride = effectiveThinking ?: ctx.thinkingLevelOverride,
+                permissionProfile = effectivePermission,
+                disabledToolGroups = effectiveChildSettings.disabledToolGroups ?: ctx.disabledToolGroups,
+                mcpAccessPolicy = effectiveMcp,
+                mcpToolsEnabled = ctx.mcpToolsEnabled && (effectiveMcp?.enabled == true),
+            )
+            if (controlOverride != null || effectiveThinking != null || effectiveMcp != null || effectivePermission != ctx.permissionProfile) {
+                controlStore.set(
+                    id,
+                    AgentControlOverride(
+                        modelId = modelId,
+                        thinkingLevel = effectiveThinking,
+                        permissionProfile = effectivePermission,
+                        disabledToolGroups = effectiveChildSettings.disabledToolGroups,
+                        mcpAccessPolicy = effectiveMcp,
+                        customSystemPrompt = controlOverride?.customSystemPrompt,
+                    ),
+                )
+            }
             conversations.createSubagent(
                 identity, child,
-                settings.conversationSettings.value[parent.id]?.let { Json.encodeToString(it) },
+                Json.encodeToString(effectiveChildSettings),
                 maxSubagents = settings.getSubagentMaxTotal(),
             )
             currentCoroutineContext().ensureActive()
-            launch(child, task, ctx, releaseAdmission)
+            launch(child, task, childCtx, releaseAdmission)
         } catch (error: Throwable) {
             releaseAdmission()
             throw error
@@ -87,7 +153,74 @@ class SubagentManager(
         val identity = authorized(ctx)
         require(text.isNotBlank()) { "message is required" }
         ownedChild(identity, id)
-        return enqueueMessage(id, text, ctx)
+        val override = controlStore.get(id)
+        val effectiveCtx = if (override != null) {
+            val hasMcpScope = ctx.mcpToolsEnabled || ctx.mcpAccessPolicy != null || override.mcpAccessPolicy != null
+            val effectiveMcp = if (hasMcpScope) {
+                val baseMcp = ctx.mcpAccessPolicy
+                    ?: runCatching { settings.agentPolicies.effectiveMainMcpPolicy() }.getOrNull()
+                    ?: AgentMcpPolicy(enabled = ctx.mcpToolsEnabled)
+                override.mcpAccessPolicy?.let { AgentMcpPolicy.restrictByParent(baseMcp, it) }
+                    ?: runCatching { settings.agentPolicies.effectiveSubagentMcpPolicy() }.getOrNull()
+                    ?: AgentMcpPolicy.DISABLED
+            } else {
+                null
+            }
+            ctx.copy(
+                thinkingLevelOverride = override.thinkingLevel ?: ctx.thinkingLevelOverride,
+                permissionProfile = override.permissionProfile?.let {
+                    AgentPermissionProfile.restrictByParent(ctx.permissionProfile, it)
+                } ?: ctx.permissionProfile,
+                disabledToolGroups = override.disabledToolGroups ?: ctx.disabledToolGroups,
+                mcpAccessPolicy = effectiveMcp,
+                mcpToolsEnabled = ctx.mcpToolsEnabled && (effectiveMcp?.enabled == true),
+            )
+        } else ctx
+        return enqueueMessage(id, text, effectiveCtx)
+    }
+
+    /** Root-only configuration update for an owned subagent (model, thinking, tools, MCP, permissions). */
+    suspend fun configure(
+        id: String,
+        override: AgentControlOverride,
+        ctx: GenerationContext,
+    ): AgentControlOverride {
+        val identity = authorized(ctx)
+        val child = ownedChild(identity, id)
+        if (override.modelId != null) {
+            require(override.modelId in ctx.subagentModelIds.orEmpty()) {
+                "model_id '${override.modelId}' is not allowed for subagents"
+            }
+            conversations.updateConversationModel(child.id, override.modelId)
+        }
+        val merged = controlStore.update(id) { existing ->
+            val parentMcp = ctx.mcpAccessPolicy ?: settings.agentPolicies.effectiveMainMcpPolicy()
+            val nextMcp = (override.mcpAccessPolicy ?: existing.mcpAccessPolicy)?.let {
+                AgentMcpPolicy.restrictByParent(parentMcp, it)
+            }
+            val nextPerm = (override.permissionProfile ?: existing.permissionProfile)?.let {
+                AgentPermissionProfile.restrictByParent(ctx.permissionProfile, it)
+            }
+            existing.copy(
+                modelId = override.modelId ?: existing.modelId,
+                thinkingLevel = override.thinkingLevel ?: existing.thinkingLevel,
+                permissionProfile = nextPerm,
+                disabledToolGroups = override.disabledToolGroups ?: existing.disabledToolGroups,
+                mcpAccessPolicy = nextMcp,
+                customSystemPrompt = AgentControlConfigStore.resolveCustomSystemPrompt(existing.customSystemPrompt, override),
+            )
+        }
+        if (merged.thinkingLevel != null || merged.disabledToolGroups != null) {
+            settings.updateConversationSettings(id) { cur ->
+                cur.copy(
+                    thinkingLevel = merged.thinkingLevel ?: cur.thinkingLevel,
+                    thinkingEnabled = merged.thinkingLevel?.let { !it.equals("off", ignoreCase = true) }
+                        ?: cur.thinkingEnabled,
+                    disabledToolGroups = merged.disabledToolGroups ?: cur.disabledToolGroups,
+                )
+            }
+        }
+        return merged
     }
 
     private fun launch(
@@ -149,6 +282,73 @@ class SubagentManager(
             releaseAdmission()
         }
         check(job.start()) { "Subagent could not start because execution was cancelled" }
+    }
+
+    /** Returns all (or bounded recent) chat messages and live streaming state of an owned subagent. */
+    suspend fun readMessages(
+        id: String,
+        ctx: GenerationContext,
+        includeLive: Boolean = true,
+        includeThoughts: Boolean = false,
+        includeTools: Boolean = true,
+        fullHistory: Boolean = true,
+        limit: Int = 200,
+    ): String {
+        val identity = authorized(ctx)
+        val child = ownedChild(identity, id)
+        val json = Json { ignoreUnknownKeys = true }
+        val messages = if (fullHistory) {
+            conversations.chatDao.getAllMessagesForConversation(id)
+        } else {
+            conversations.chatDao.getRecentMessagesForConversation(id, limit = limit.coerceIn(1, 500)).reversed()
+        }
+        val liveState = registry.get(id)
+        val liveMsg = if (includeLive) liveState?.streamingMessage?.value else null
+        return buildJsonObject {
+            put("agent_id", child.id)
+            put("name", child.title)
+            put("model_id", child.modelId)
+            put("is_live_generating", liveState?.generating?.value == true)
+            liveMsg?.text?.takeIf(String::isNotBlank)?.let {
+                put("live_text", OrchestrationPolicy.redactSensitive(it).text)
+            }
+            if (includeThoughts) {
+                liveMsg?.thoughts?.takeIf(String::isNotBlank)?.let {
+                    put("live_thoughts", OrchestrationPolicy.redactSensitive(it).text)
+                }
+            }
+            put("message_count", messages.size)
+            putJsonArray("messages") {
+                messages.forEach { msg ->
+                    val segs = msg.toolCallJson?.let { raw ->
+                        runCatching { json.decodeFromString<List<MessageSegment>>(raw) }.getOrNull()
+                    }.orEmpty()
+                    add(buildJsonObject {
+                        put("message_id", msg.id)
+                        put("participant", msg.participant.name)
+                        put("status", msg.status.name)
+                        put("timestamp", msg.timestamp)
+                        put("text", OrchestrationPolicy.redactSensitive(msg.text).text)
+                        if (includeThoughts && !msg.thoughts.isNullOrBlank()) {
+                            put("thoughts", OrchestrationPolicy.redactSensitive(msg.thoughts!!).text)
+                        }
+                        if (includeTools && segs.isNotEmpty()) {
+                            putJsonArray("tool_calls") {
+                                segs.filter { it.type == "tool" }.forEach { seg ->
+                                    add(buildJsonObject {
+                                        seg.toolName?.let { put("tool_name", it) }
+                                        seg.toolState?.let { put("tool_state", it) }
+                                        seg.toolArgs?.let { put("tool_args", OrchestrationPolicy.redactSensitive(it).text) }
+                                        seg.toolResult?.let { put("tool_result", OrchestrationPolicy.redactSensitive(it).text) }
+                                        seg.errorCode?.let { put("error_code", it) }
+                                    })
+                                }
+                            }
+                        }
+                    })
+                }
+            }
+        }.toString()
     }
 
     suspend fun list(ctx: GenerationContext): List<SubagentSummary> {

@@ -63,6 +63,16 @@ import java.util.concurrent.Executor
         AttachmentReferenceState::class,
         ConversationAttachmentDirectory::class,
         UsageLedgerRow::class,
+        OrchOrgEntity::class,
+        OrchAgentEntity::class,
+        OrchGroupEntity::class,
+        OrchGroupMemberEntity::class,
+        OrchMessageEntity::class,
+        OrchTaskEntity::class,
+        OrchArtifactEntity::class,
+        OrchSubscriptionEntity::class,
+        OrchEventEntity::class,
+        OrchResourceLockEntity::class,
     ],
     version = ChatDatabase.CURRENT_VERSION,
     exportSchema = true
@@ -96,6 +106,8 @@ abstract class ChatDatabase : RoomDatabase() {
     abstract fun semanticMetadataDao(): SemanticMetadataDao
     abstract fun storageUsageDao(): StorageUsageDao
     abstract fun usageLedgerDao(): UsageLedgerDao
+    abstract fun orchestrationDao(): OrchestrationDao
+    abstract fun orchestrationTaskDao(): OrchestrationTaskDao
 
     companion object {
         const val CURRENT_VERSION = 52

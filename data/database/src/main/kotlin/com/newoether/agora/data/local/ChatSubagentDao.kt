@@ -50,6 +50,7 @@ interface ChatSubagentDao {
     @Query("""
         SELECT id, title, subagentResultJson AS resultJson, subagentResultId AS resultId
         FROM conversations WHERE parentConversationId = :parentId
+            AND origin != 'orchestration' AND NOT EXISTS(SELECT 1 FROM orch_agents oa WHERE oa.conversationId = conversations.id)
             AND subagentResultJson IS NOT NULL AND subagentResultId IS NOT NULL
             AND (subagentDeliveredResultId IS NULL OR subagentDeliveredResultId != subagentResultId)
             AND NOT EXISTS(SELECT 1 FROM runs WHERE conversationId = conversations.id AND activeSlot = 1)
@@ -57,7 +58,12 @@ interface ChatSubagentDao {
     """)
     suspend fun pendingSubagentResults(parentId: String): List<SubagentOutboxRow>
 
-    @Query("SELECT parentConversationId FROM conversations WHERE id = :id")
+    @Query("""
+        SELECT CASE
+            WHEN origin = 'orchestration' OR EXISTS(SELECT 1 FROM orch_agents oa WHERE oa.conversationId = conversations.id)
+            THEN NULL ELSE parentConversationId END
+        FROM conversations WHERE id = :id
+    """)
     fun observeParentConversationId(id: String): Flow<String?>
 
     @Query("""
@@ -73,16 +79,16 @@ interface ChatSubagentDao {
     """)
     suspend fun getSubagentFamilyRootId(conversationId: String): String?
 
-    @Query("SELECT id FROM conversations WHERE parentConversationId = :parentId ORDER BY createdAt, id")
+    @Query("SELECT id FROM conversations WHERE parentConversationId = :parentId AND origin != 'orchestration' AND NOT EXISTS(SELECT 1 FROM orch_agents oa WHERE oa.conversationId = conversations.id) ORDER BY createdAt, id")
     suspend fun getSubagentIds(parentId: String): List<String>
 
-    @Query("SELECT COUNT(*) FROM conversations WHERE parentConversationId = :parentId")
+    @Query("SELECT COUNT(*) FROM conversations WHERE parentConversationId = :parentId AND origin != 'orchestration' AND NOT EXISTS(SELECT 1 FROM orch_agents oa WHERE oa.conversationId = conversations.id)")
     suspend fun countSubagents(parentId: String): Int
 
-    @Query(SUBAGENT_STATUS_PROJECTION + " WHERE c.parentConversationId = :parentId ORDER BY c.createdAt, c.id")
+    @Query(SUBAGENT_STATUS_PROJECTION + " WHERE c.parentConversationId = :parentId AND c.origin != 'orchestration' AND NOT EXISTS(SELECT 1 FROM orch_agents oa WHERE oa.conversationId = c.id) ORDER BY c.createdAt, c.id")
     fun observeSubagents(parentId: String): Flow<List<SubagentSummary>>
 
-    @Query(SUBAGENT_STATUS_PROJECTION + " WHERE c.id = :id AND c.parentConversationId IS NOT NULL")
+    @Query(SUBAGENT_STATUS_PROJECTION + " WHERE c.id = :id AND c.parentConversationId IS NOT NULL AND c.origin != 'orchestration' AND NOT EXISTS(SELECT 1 FROM orch_agents oa WHERE oa.conversationId = c.id)")
     suspend fun getValidatedSubagentStatus(id: String): SubagentSummary?
 
     @Query("SELECT subagentResultJson FROM conversations WHERE id = :id AND parentConversationId = :parentId")
@@ -104,7 +110,7 @@ interface ChatSubagentDao {
 
     @Query("""
         SELECT EXISTS(SELECT 1 FROM runs r JOIN conversations c ON c.id = r.conversationId
-            WHERE c.id = :conversationId AND c.parentConversationId IS NULL
+            WHERE c.id = :conversationId AND (c.parentConversationId IS NULL OR EXISTS(SELECT 1 FROM orch_agents oa WHERE oa.conversationId = c.id AND oa.canSpawn = 1))
             AND r.id = :runId AND r.status = 'ACTIVE' AND r.activeSlot = 1
             AND r.currentPass = :pass AND r.stopRequestedAt IS NULL)
     """)

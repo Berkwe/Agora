@@ -131,6 +131,20 @@ internal class GenerationToolExecutor private constructor(
     override fun definitions(context: GenerationContext): List<ToolDefinition> =
         enabledProviders(context).flatMap { it.definitions(context) }
 
+    suspend fun executeForMcp(
+        toolName: String,
+        argumentsJson: String,
+        context: GenerationContext,
+    ): ToolExecutionResult {
+        val canonical = BuiltInToolNames.canonical(toolName)
+        val provider = enabledProviders(context).firstOrNull { it.handles(canonical) }
+            ?: return ToolExecutionResult(text = "Unknown or disabled Agora tool: $toolName", isError = true)
+        val timeoutMs = toolExecutionTimeoutMs(canonical, context.toolTimeoutMs)
+        return kotlinx.coroutines.withTimeout(timeoutMs) {
+            provider.executeOneShotResult(canonical, argumentsJson.ifBlank { "{}" }, context)
+        }
+    }
+
     override fun minimalDefinitions(context: GenerationContext): List<ToolDefinition> =
         enabledProviders(context).flatMap { provider ->
             when (provider) {

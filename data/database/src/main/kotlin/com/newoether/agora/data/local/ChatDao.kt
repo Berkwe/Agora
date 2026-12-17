@@ -524,6 +524,36 @@ interface ChatDao :
         return ToolRoundCommit(assigned, inserted = true)
     }
 
+    /** Appends a directly-sent queued user message to the active Run without interrupting it. */
+    @Transaction
+    suspend fun appendLiveUserMessage(
+        conversationId: String,
+        message: MessageEntity,
+        at: Long,
+    ): RunGraphCommit? {
+        val liveRun = getLiveRun(conversationId) ?: return null
+        val conversation = getConversation(conversationId) ?: return null
+        val assigned = message.copy(
+            runId = liveRun.id,
+            runSequence = nextRunSequence(liveRun.id),
+        )
+        insertMessage(assigned)
+        val messageSelections = decodeSelectionMap(conversation.selectedBranchesJson).apply {
+            put(assigned.parentId, assigned.id)
+        }
+        val runSelections = decodeSelectionMap(conversation.selectedRunBranchesJson)
+        updateConversationForRunAdmission(
+            conversationId = conversationId,
+            selectedBranchesJson = encodeSelectionMap(messageSelections),
+            selectedRunBranchesJson = encodeSelectionMap(runSelections),
+            modelId = null,
+            at = at,
+            touchConversationOnAdmission = true,
+        )
+        touchRun(liveRun.id, maxOf(liveRun.lastCheckpointAt, assigned.timestamp))
+        return RunGraphCommit(listOf(assigned), messageSelections, runSelections)
+    }
+
     @Query(
         """
         UPDATE runs
@@ -704,6 +734,32 @@ interface ChatDao :
 
     @Query("SELECT id FROM messages WHERE id IN (:ids)")
     suspend fun findExistingMessageIds(ids: List<String>): List<String>
+
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE conversationId = :conversationId
+          AND (:beforeSequence IS NULL OR runSequence < :beforeSequence)
+        ORDER BY timestamp DESC, runSequence DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getRecentMessagesForConversation(
+        conversationId: String,
+        beforeSequence: Long? = null,
+        limit: Int = 50,
+    ): List<MessageEntity>
+
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE conversationId = :conversationId
+        ORDER BY timestamp ASC, runSequence ASC
+        """,
+    )
+    suspend fun getAllMessagesForConversation(
+        conversationId: String,
+    ): List<MessageEntity>
 
 
     @Transaction

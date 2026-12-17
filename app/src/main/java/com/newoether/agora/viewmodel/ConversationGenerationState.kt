@@ -601,6 +601,7 @@ class ConversationGenerationState(
      * settle its live ownership and schedule reference-aware cleanup through [discardQueuedSend].
      */
     internal fun removeQueuedSend(id: String): QueuedSend? = guidanceLeases.remove(id)
+    internal fun updateQueuedSendText(id: String, newText: String): Boolean = guidanceLeases.updateText(id, newText)
     internal fun discardQueuedSend(send: QueuedSend) = guidanceLeases.discard(send)
 
     /** Called under queueMutationMutex; persist dismissal before releasing visible ownership. */

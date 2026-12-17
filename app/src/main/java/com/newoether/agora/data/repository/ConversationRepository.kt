@@ -267,6 +267,16 @@ class ConversationRepository(
         ).also { claimMessageDirectories(it.messages) }
     }
 
+    suspend fun appendLiveUserMessage(
+        conversationId: String,
+        message: MessageEntity,
+        at: Long = System.currentTimeMillis(),
+    ): RunGraphCommit? = withSemanticTransaction(listOf(message.id), at) {
+        chatDao.appendLiveUserMessage(conversationId, message, at)?.also {
+            claimMessageDirectories(it.messages)
+        }
+    }
+
     suspend fun createConversationRunWithMessages(
         conversation: ChatEntity,
         run: RunEntity,
@@ -743,17 +753,13 @@ class ConversationRepository(
     }
 
     /** Enqueues exact paths whose non-draft owner has already been settled by the caller. */
-    suspend fun deleteUnreferencedDraftAttachmentFiles(
-        attachments: List<SelectedAttachment>,
-    ) {
+    suspend fun deleteUnreferencedDraftAttachmentFiles(attachments: List<SelectedAttachment>) {
         var scheduled = false
         withDatabaseTransaction {
             scheduled = enqueueAttachmentDebt(attachments.reclaimablePaths())
         }
         if (scheduled) scheduleMaintenance()
-        AttachmentFiles.deleteEmptySandboxParents(
-            attachments.filter { it.storage.reclaimWhenAbandoned },
-        )
+        AttachmentFiles.deleteEmptySandboxParents(attachments.filter { it.storage.reclaimWhenAbandoned })
     }
 
     internal suspend fun <T> withSemanticTransaction(
@@ -782,9 +788,8 @@ class ConversationRepository(
     internal suspend fun enqueueAttachmentDebt(paths: Collection<String>): Boolean =
         enqueueDebt(MaintenanceDebtEntity.KIND_ATTACHMENT_ORPHANS, paths)
 
-    internal suspend fun enqueueAttachmentReconcile(): Boolean = enqueueAttachmentDebt(
-        listOf(MaintenanceDebtEntity.RECONCILE_IDENTITY),
-    )
+    internal suspend fun enqueueAttachmentReconcile(): Boolean =
+        enqueueAttachmentDebt(listOf(MaintenanceDebtEntity.RECONCILE_IDENTITY))
 
     private companion object {
         const val ATTACHMENT_REFERENCE_PAGE_SIZE = 128

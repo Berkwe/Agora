@@ -11,6 +11,7 @@ import com.newoether.agora.util.SHELL_FILE_WRITE_MAX_BYTES
 import com.newoether.agora.util.SHELL_FILE_GREP_MAX_CONTEXT_LINES
 import com.newoether.agora.util.ShellGrepOptions
 import com.newoether.agora.util.shellFileSha256
+import com.newoether.agora.model.AgentPermissionProfile
 import com.newoether.agora.viewmodel.GenerationContext
 import com.newoether.agora.viewmodel.ShellActionDetail
 import kotlinx.coroutines.Dispatchers
@@ -93,8 +94,14 @@ class ShellToolProvider(
         detail: ShellActionDetail? = null,
         description: String = "",
     ): Boolean {
-        val target = device?.name?.ifBlank { "${device.type} server" } ?: "Local Sandbox"
-        return confirm?.invoke(target, summary, ctx.conversationId, detail, description) ?: true
+        return when (ctx.permissionProfile) {
+            AgentPermissionProfile.READ_ONLY -> false
+            AgentPermissionProfile.FULL_ACCESS -> true
+            AgentPermissionProfile.ASK_ON_WRITE -> {
+                val target = device?.name?.ifBlank { "${device.type} server" } ?: "Local Sandbox"
+                confirm?.invoke(target, summary, ctx.conversationId, detail, description) ?: true
+            }
+        }
     }
 
     // ── Helpers ────────────────────────────────────────────
@@ -121,7 +128,11 @@ class ShellToolProvider(
         ShellToolDefinitions.buildMinimal(ctx)
 
     override suspend fun execute(name: String, arguments: String, ctx: GenerationContext): String {
-        return when (BuiltInToolNames.canonical(name)) {
+        val canonical = BuiltInToolNames.canonical(name)
+        if (!AgentPermissionPolicy.isShellToolAllowed(canonical, ctx.permissionProfile)) {
+            return AgentPermissionPolicy.deniedErrorJson(canonical, ctx.permissionProfile)
+        }
+        return when (canonical) {
             "shell_list" -> listShells(ctx)
             "shell_exec" -> executeShellCommand(arguments, ctx)
             "shell_job_list" -> durableJobs.listShellJobs(arguments, ctx)
@@ -165,7 +176,15 @@ class ShellToolProvider(
         arguments: String,
         ctx: GenerationContext,
     ): Flow<ToolExecutionEvent> {
-        return when (BuiltInToolNames.canonical(name)) {
+        val canonical = BuiltInToolNames.canonical(name)
+        if (!AgentPermissionPolicy.isShellToolAllowed(canonical, ctx.permissionProfile)) {
+            return flow {
+                emit(ToolExecutionEvent.Completed(ToolExecutionResult(
+                    AgentPermissionPolicy.deniedErrorJson(canonical, ctx.permissionProfile), isError = true,
+                )))
+            }
+        }
+        return when (canonical) {
             "shell_exec" -> executeShellCommandEvents(arguments, ctx)
             "shell_job_wait" -> waitForShellJobEvents(arguments, ctx)
             // A copy reports whole-percent progress from the IO dispatcher; bridging it through a

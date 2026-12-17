@@ -55,6 +55,13 @@ internal interface McpClientTransport : AutoCloseable {
 
     fun resetSession()
     fun updateProtocolVersion(protocolVersion: String)
+    var onNotification: ((method: String, params: JsonObject?) -> Unit)?
+        get() = null
+        set(_) {}
+    var onSessionExpiredAsync: (() -> Unit)?
+        get() = null
+        set(_) {}
+    fun startNotificationStream() {}
 }
 
 internal fun createMcpClientTransport(
@@ -209,6 +216,25 @@ private class StreamableHttpMcpTransport(
 
     @Volatile
     private var closed = false
+    override var onNotification: ((method: String, params: JsonObject?) -> Unit)? = null
+    override var onSessionExpiredAsync: (() -> Unit)? = null
+    private val sseListener = McpStreamableSseListener(
+        endpoint = this.endpoint,
+        headers = headers,
+        httpClient = client,
+        json = json,
+        sessionIdProvider = { sessionId },
+        protocolVersionProvider = { this.protocolVersion },
+        onNotification = { method, params -> onNotification?.invoke(method, params) },
+        onSessionExpired = {
+            resetSession()
+            onSessionExpiredAsync?.invoke()
+        },
+    )
+
+    override fun startNotificationStream() {
+        if (!closed && sessionId != null) sseListener.startOrRestart()
+    }
 
     override suspend fun ensureReady(): Long {
         check(!closed) { "MCP transport is closed" }
@@ -258,6 +284,7 @@ private class StreamableHttpMcpTransport(
 
     override fun resetSession() {
         sessionId = null
+        sseListener.stopStreamOnly()
         sessionGeneration.incrementAndGet()
     }
 
@@ -267,6 +294,7 @@ private class StreamableHttpMcpTransport(
 
     override fun close() {
         closed = true
+        sseListener.close()
         activeCalls.toList().forEach(Call::cancel)
         activeCalls.clear()
     }

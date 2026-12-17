@@ -97,6 +97,8 @@ fun SettingsMcpPage(
     val mcpToolsEnabled by viewModel.settings.mcpToolsEnabled.collectAsState()
     val servers by viewModel.settings.mcpServers.collectAsState()
     val snapshots by viewModel.mcpServerSnapshots.collectAsState()
+    val mcpSubscriptions by viewModel.settings.agentPolicies.mcpResourceSubscriptions.collectAsState()
+    val mainServerPolicies by viewModel.settings.agentPolicies.mcpServerPolicies.collectAsState()
     val showDocFab by viewModel.settings.showDocumentationFab.collectAsState()
     var editorRoute by remember { mutableStateOf<McpEditorRoute?>(null) }
     var deleteId by remember { mutableStateOf<String?>(null) }
@@ -326,6 +328,14 @@ fun SettingsMcpPage(
                                 )
                             }
                         },
+                        )
+                        SettingsMcpResourceSection(
+                            servers = servers,
+                            subscriptions = mcpSubscriptions,
+                            mainServerPolicies = mainServerPolicies,
+                            onUpsertSubscription = viewModel.settings.agentPolicies::upsertMcpResourceSubscription,
+                            onRemoveSubscription = viewModel.settings.agentPolicies::removeMcpResourceSubscription,
+                            onMainServerPolicyChange = viewModel.settings.agentPolicies::setMcpServerPolicy,
                         )
                     }
                 }

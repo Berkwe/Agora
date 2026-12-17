@@ -77,7 +77,7 @@ class AppContainer(
      *  The handler is the last line of defense: children launched directly on this scope
      *  (settings sync, scheduler, task runners) have no other parent to report to, and an
      *  uncaught exception here would otherwise kill the whole process. */
-    private val appScope = kotlinx.coroutines.CoroutineScope(
+    val appScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
             kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
                 com.newoether.agora.util.DebugLog.e("AppContainer", "Uncaught in appScope", e)
@@ -88,6 +88,11 @@ class AppContainer(
         // Every Provider request reports its usage here once it ends; start the writer before
         // any generation can run. The DAO is resolved lazily so startup does not open the database.
         com.newoether.agora.data.UsageRecorder.initialize({ database.usageLedgerDao() }, appScope)
+        com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultAgentIdentityPromptProvider = { id -> orchestrationCoordinator.buildAgentIdentityPrompt(id, orchestrationEnabled = orchestrationSettings.enabled.value) }
+        com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultSubagentSystemPromptProvider = { id ->
+            if (!orchestrationSettings.allowSubagentSystemPrompt.value) null
+            else orchestrationCoordinator.agentControlStore.get(id)?.customSystemPrompt ?: subagentManager.controlStore.get(id)?.customSystemPrompt
+        }
     }
 
     // ── Data Layer ────────────────────────────────────────────
@@ -290,11 +295,17 @@ class AppContainer(
     }
 
     val mcpRegistry: McpRegistry by lazy {
-        McpRegistry(appContext, settingsRepository, appScope)
+        McpRegistry(appContext, settingsRepository, appScope).also { reg ->
+            reg.resourceSubscriptions.onAutoAgentTurn = { event ->
+                com.newoether.agora.mcp.McpResourceAutoTurnDispatcher(conversationRepository, settingsRepository, taskExecutionEngine, conversationExecutionCoordinator, automationExecutionGate, enqueueIfBusy = { id, text -> chatRuntime.enqueueIncomingIfBusy(id, text) }).dispatch(event)
+            }
+        }
     }
 
     val mcpToolProvider: McpToolProvider by lazy {
-        McpToolProvider(mcpRegistry)
+        McpToolProvider(mcpRegistry) { server, summary, convId ->
+            shellConfirmationController.confirmForce(server, summary, convId)
+        }
     }
 
     /** Lets native import quiesce Task/Loop generation without serializing ordinary executions. */
@@ -332,6 +343,8 @@ class AppContainer(
                 listOfNotNull(
                     automationToolProvider,
                     subagentToolProvider,
+                    orchestrationToolProvider,
+                    orchestrationTaskToolProvider,
                     if (PHONE_USE_SUPPORTED) phoneUse.provider else null,
                 )
             },
@@ -367,7 +380,80 @@ class AppContainer(
         )
     }
     val subagentToolProvider: com.newoether.agora.tool.SubagentToolProvider by lazy {
-        com.newoether.agora.tool.SubagentToolProvider(subagentManager)
+        com.newoether.agora.tool.SubagentToolProvider(subagentManager) { orchestrationSettings.allowSubagentSystemPrompt.value }
+    }
+
+    val orchestrationSettings: com.newoether.agora.data.OrchestrationSettingsStore by lazy {
+        com.newoether.agora.data.OrchestrationSettingsStore(appContext, appScope)
+    }
+
+    val orchestrationCoordinator: com.newoether.agora.orchestration.OrchestrationCoordinator by lazy {
+        com.newoether.agora.orchestration.OrchestrationCoordinator(
+            orchDao = database.orchestrationDao(),
+            taskDao = database.orchestrationTaskDao(),
+            chatDao = database.chatDao(),
+            conversations = conversationRepository,
+            settings = settingsRepository,
+            engine = taskExecutionEngine,
+            registry = conversationStateRegistry,
+            coordinator = conversationExecutionCoordinator,
+            gate = automationExecutionGate,
+            scope = appScope,
+            isUnlimitedBudgetMode = { orchestrationSettings.unlimitedBudgetMode.value },
+            enqueueRuntimeMessage = { agentId, text, _ ->
+                runCatching {
+                    if (chatRuntime.enqueueIncomingIfBusy(agentId, text)) return@runCatching true
+                    val modelId = conversationRepository.getConversation(agentId)?.modelId
+                        ?: settingsRepository.selectedModel.value
+                    val agent = database.orchestrationDao().getAgent(agentId)
+                    val org = agent?.let { database.orchestrationDao().getOrg(it.rootConversationId) }
+                    val agentCtx = if (agent != null && org != null) {
+                        com.newoether.agora.viewmodel.GenerationContext(
+                            conversationId = agentId,
+                            subagentToolsEnabled = agent.canSpawn,
+                            subagentModelIds = settingsRepository.subagentEnabledModels.value?.toList(),
+                            orchestrationRootId = org.rootConversationId,
+                            orchestrationDepth = agent.depth,
+                            orchestrationMaxDepth = org.maxDepth,
+                            orchestrationCanSpawn = agent.canSpawn,
+                            orchestrationCanInspectPeers = agent.canInspectPeers,
+                            orchestrationCanSteerDescendants = agent.canSteerDescendants,
+                            orchestrationWritablePathPrefixes = com.newoether.agora.orchestration.OrchestrationPolicy
+                                .decodeStringList(agent.writablePathPrefixesJson),
+                            thinkingLevelOverride = orchestrationCoordinator.agentControlStore.get(agentId)?.thinkingLevel,
+                            permissionProfile = orchestrationCoordinator.agentControlStore.get(agentId)?.permissionProfile
+                                ?: settingsRepository.agentPolicies.effectiveSubagentPermissionProfile(),
+                            disabledToolGroups = orchestrationCoordinator.agentControlStore.get(agentId)?.disabledToolGroups.orEmpty(),
+                            mcpAccessPolicy = orchestrationCoordinator.agentControlStore.get(agentId)?.mcpAccessPolicy
+                                ?: settingsRepository.agentPolicies.effectiveSubagentMcpPolicy(),
+                            mcpToolsEnabled = settingsRepository.mcpToolsEnabled.value &&
+                                (orchestrationCoordinator.agentControlStore.get(agentId)?.mcpAccessPolicy?.enabled
+                                    ?: settingsRepository.agentPolicies.effectiveSubagentMcpPolicy().enabled),
+                        )
+                    } else null
+                    val res = automationExecutionGate.withExecution {
+                        conversationExecutionCoordinator.withAutomationConversationLock(agentId) {
+                            taskExecutionEngine.runOnceWithAutomationGuardsHeld(
+                                conversationId = agentId,
+                                userText = text,
+                                modelId = modelId,
+                                requestKind = "orchestration",
+                                contextOverride = agentCtx,
+                            )
+                        }
+                    }
+                    res is TaskExecutionEngine.Result.Success
+                }.getOrDefault(false)
+            },
+        )
+    }
+
+    val orchestrationToolProvider: com.newoether.agora.tool.OrchestrationToolProvider by lazy {
+        com.newoether.agora.tool.OrchestrationToolProvider(orchestrationCoordinator) { orchestrationSettings.allowSubagentSystemPrompt.value }
+    }
+
+    val orchestrationTaskToolProvider: com.newoether.agora.tool.OrchestrationTaskToolProvider by lazy {
+        com.newoether.agora.tool.OrchestrationTaskToolProvider(orchestrationCoordinator)
     }
 
     val taskManager: TaskManager by lazy {
@@ -444,6 +530,8 @@ class AppContainer(
                         phone,
                         automation,
                         subagent,
+                        orchestrationToolProvider,
+                        orchestrationTaskToolProvider,
                         mcp,
                         com.newoether.agora.tool.AskUserToolProvider(askUser),
                     )

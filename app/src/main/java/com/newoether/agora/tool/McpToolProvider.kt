@@ -18,6 +18,7 @@ import kotlinx.serialization.json.put
 
 class McpToolProvider(
     private val registry: McpRegistry,
+    var confirmMcpCall: (suspend (serverName: String, summary: String, conversationId: String?) -> Boolean)? = null,
 ) : ToolProvider {
     companion object {
         const val LIST = "mcp_list_servers"
@@ -62,8 +63,9 @@ class McpToolProvider(
     }
 
     override fun definitions(ctx: GenerationContext): List<ToolDefinition> {
-        if (!ctx.mcpToolsEnabled) return emptyList()
-        val servers = registry.enabledServerNames()
+        val policy = ctx.mcpAccessPolicy
+        if (!ctx.mcpToolsEnabled || policy?.enabled == false) return emptyList()
+        val servers = registry.enabledServerNames(policy)
         if (servers.isEmpty()) return definitions
         val note = serverNote(servers)
         return definitions.map { definition ->
@@ -100,8 +102,10 @@ class McpToolProvider(
         arguments: String,
         ctx: GenerationContext,
     ): ToolExecutionResult {
-        if (!ctx.mcpToolsEnabled) return error("MCP tools are disabled in Settings")
-        return route(name, arguments)
+        if (!ctx.mcpToolsEnabled || ctx.mcpAccessPolicy?.enabled == false) {
+            return error("MCP tools are disabled for this agent")
+        }
+        return route(name, arguments, ctx = ctx)
     }
 
     override fun executeEvents(
@@ -109,8 +113,8 @@ class McpToolProvider(
         arguments: String,
         ctx: GenerationContext,
     ): Flow<ToolExecutionEvent> = flow {
-        if (!ctx.mcpToolsEnabled) {
-            emit(ToolExecutionEvent.Completed(error("MCP tools are disabled in Settings")))
+        if (!ctx.mcpToolsEnabled || ctx.mcpAccessPolicy?.enabled == false) {
+            emit(ToolExecutionEvent.Completed(error("MCP tools are disabled for this agent")))
             return@flow
         }
         // Parse once at execution, including when a large arguments object precedes tool_id.
@@ -120,14 +124,16 @@ class McpToolProvider(
                 emit(ToolExecutionEvent.TargetResolved(descriptor.serverName, descriptor.remote.name))
             }
         }
-        emit(ToolExecutionEvent.Completed(route(name, arguments, root)))
+        emit(ToolExecutionEvent.Completed(route(name, arguments, root, ctx)))
     }
 
     private suspend fun route(
         name: String,
         arguments: String,
         root: JsonObject? = parseObject(arguments),
+        ctx: GenerationContext? = null,
     ): ToolExecutionResult {
+        val policy = ctx?.mcpAccessPolicy
         if (root == null) return error("MCP tools require a complete JSON object")
         return when (name) {
             LIST -> {
@@ -136,7 +142,7 @@ class McpToolProvider(
                 if (root.keys.any { it !in setOf("limit", "offset") } ||
                     limit == null || limit !in 1..50 || offset == null || offset < 0
                 ) return error("Invalid list arguments: limit must be 1..50 and offset >= 0")
-                ToolExecutionResult(registry.listServers(limit, offset))
+                ToolExecutionResult(registry.listServers(limit, offset, policy))
             }
             SEARCH -> {
                 val query = root.string("query")
@@ -147,7 +153,7 @@ class McpToolProvider(
                     query == null || ("server_id" in root && server == null) ||
                     limit == null || limit !in 1..10 || offset == null || offset < 0
                 ) return error("Invalid search arguments: query must be a string, server_id an optional string, limit 1..10 and offset >= 0")
-                registry.searchTools(query, server, limit, offset)
+                registry.searchTools(query, server, limit, offset, policy)
             }
             CALL -> {
                 val id = root.string("tool_id")?.takeIf(String::isNotBlank)
@@ -155,7 +161,16 @@ class McpToolProvider(
                 if (root.keys != setOf("tool_id", "arguments") || id == null || inner == null) {
                     return error("mcp_call_tool requires an exact tool_id and an arguments JSON object")
                 }
-                registry.execute(id, inner.toString())
+                registry.execute(
+                    publicName = id,
+                    arguments = inner.toString(),
+                    policy = policy,
+                    confirmAsk = confirmMcpCall?.let { callback ->
+                        { serverName, toolName, toolArgs ->
+                            callback(serverName, "MCP $toolName: ${toolArgs.take(180)}", ctx?.conversationId)
+                        }
+                    },
+                )
             }
             else -> error("Unknown MCP entry: $name")
         }

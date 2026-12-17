@@ -51,6 +51,8 @@ class GenerationRequestBuilder(
     /** Optional runtime-only system prompt addendum (e.g. live Voice Chat guidance & cutNote). */
     @Volatile
     internal var extraSystemPromptProvider: ((conversationId: String) -> String?)? = null
+    @Volatile
+    internal var agentIdentityPromptProvider: (suspend (conversationId: String) -> String?)? = null
 
     data class ProviderKey(val providerName: String, val apiKey: String)
 
@@ -318,7 +320,7 @@ class GenerationRequestBuilder(
             )
         } else resolvedPromptOverride?.let { override ->
             baseConfig.copy(
-                effectiveSystemPrompt = override.systemPrompt,
+                effectiveSystemPrompt = mergeSystemPrompts(conversationId, override.systemPrompt),
                 userPrepend = override.userPrepend,
                 userPostpend = override.userPostpend,
                 assistantPrepend = override.assistantPrepend,
@@ -389,16 +391,31 @@ class GenerationRequestBuilder(
                 shellDevices = context.shellDevices.toList(),
             ),
         )
+        val effectiveSubagentMcp = if (isSubagent) settings.agentPolicies.effectiveSubagentMcpPolicy() else context.mcpAccessPolicy
+        val effectivePermission = if (isSubagent) settings.agentPolicies.effectiveSubagentPermissionProfile() else context.permissionProfile
+        val subagentThinking = if (isSubagent && effectiveSettings.thinkingLevel == null) {
+            settings.agentPolicies.subagentThinkingLevel.value
+        } else null
+        val adjustedConfig = if (subagentThinking != null) {
+            ordinaryConfig.copy(
+                thinkingEnabled = !subagentThinking.equals("off", ignoreCase = true),
+                thinkingLevel = subagentThinking,
+            )
+        } else ordinaryConfig
         return GenerationAdmissionSnapshot(
             conversationId = conversationId,
             runId = runId,
             selectedModelId = selectedModelId,
-            config = ordinaryConfig,
+            config = adjustedConfig,
             context = context.copy(
                 plan = conversation?.planSnapshot(),
                 automationCaller = automationCaller,
                 subagentToolsEnabled = context.subagentToolsEnabled && !isSubagent,
                 accessPastConversations = context.accessPastConversations && !isSubagent,
+                mcpToolsEnabled = if (isSubagent) (context.mcpToolsEnabled && effectiveSubagentMcp?.enabled == true) else context.mcpToolsEnabled,
+                mcpAccessPolicy = effectiveSubagentMcp,
+                permissionProfile = effectivePermission,
+                thinkingLevelOverride = subagentThinking,
                 webSearchApiKeys = context.webSearchApiKeys.toMap(),
                 shellDevices = context.shellDevices.toList(),
             ),
@@ -471,7 +488,7 @@ class GenerationRequestBuilder(
         val resolved = resolvePromptTemplate(promptTemplate, selectedModelId)
         return GenerationContextProjectionSnapshot(
             config = baseConfig.copy(
-                effectiveSystemPrompt = resolved.systemPrompt,
+                effectiveSystemPrompt = mergeSystemPrompts(conversationId, resolved.systemPrompt),
                 userPrepend = resolved.userPrepend,
                 userPostpend = resolved.userPostpend,
                 assistantPrepend = resolved.assistantPrepend,
@@ -618,6 +635,8 @@ class GenerationRequestBuilder(
             imageGenSize = settings.imageGenSize.value,
             automationToolsEnabled = settings.automationToolsEnabled.value,
             mcpToolsEnabled = settings.mcpToolsEnabled.value,
+            permissionProfile = settings.agentPolicies.agentPermissionProfile.value,
+            mcpAccessPolicy = settings.agentPolicies.effectiveMainMcpPolicy(),
             shellEnabled = effectiveSettings.shellEnabled ?: settings.shellEnabled.value,
             disabledToolGroups = effectiveSettings.disabledToolGroups.orEmpty(),
             shellDevices = settings.shellDevices.value,
@@ -708,12 +727,7 @@ class GenerationRequestBuilder(
         phoneMaxScreenshots: Int,
     ): ProviderRequestResolver = ProviderRequestResolver { messages, providerConfig ->
         val resolved = resolvePromptTemplate(promptTemplate, activeModel)
-        val extraPrompt = extraSystemPromptProvider?.invoke(conversationId)?.trim().orEmpty()
-        val effectiveSystemPrompt = when {
-            extraPrompt.isEmpty() -> resolved.systemPrompt
-            resolved.systemPrompt.isNullOrBlank() -> extraPrompt
-            else -> "${resolved.systemPrompt}\n\n$extraPrompt"
-        }
+        val effectiveSystemPrompt = mergeSystemPrompts(conversationId, resolved.systemPrompt)
         // One cost model per request: the fixed cost, the trimming and the indicator must agree.
         val costs = ContextCostModels.forModel(
             providerConfig.modelId, com.newoether.agora.api.LocalModelRuntime::exactTokenCountOrNull,
@@ -748,6 +762,20 @@ class GenerationRequestBuilder(
         )
     }
 
+    private suspend fun mergeSystemPrompts(conversationId: String, basePrompt: String?): String? {
+        val subagentCustom = runCatching { defaultSubagentSystemPromptProvider?.invoke(conversationId) }
+            .getOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        val effectiveBase = subagentCustom ?: basePrompt?.trim()?.takeIf(String::isNotEmpty)
+        val parts = buildList {
+            effectiveBase?.let(::add)
+            extraSystemPromptProvider?.invoke(conversationId)?.trim()?.takeIf(String::isNotEmpty)?.let(::add)
+            val identityProvider = agentIdentityPromptProvider ?: defaultAgentIdentityPromptProvider
+            runCatching { identityProvider?.invoke(conversationId) }.getOrNull()
+                ?.trim()?.takeIf(String::isNotEmpty)?.let(::add)
+        }
+        return if (parts.isEmpty()) null else parts.joinToString("\n\n")
+    }
+
     private suspend fun resolvePromptTemplate(
         promptTemplate: GenerationPromptTemplate,
         activeModel: String,
@@ -755,4 +783,14 @@ class GenerationRequestBuilder(
         promptTemplate = promptTemplate,
         modelId = providerRegistry.canonicalModelId(activeModel),
     )
+
+    companion object {
+        /** Process-wide runtime identity provider for orchestration and classic subagents. */
+        @Volatile
+        internal var defaultAgentIdentityPromptProvider: (suspend (conversationId: String) -> String?)? = null
+
+        /** Process-wide per-subagent custom system prompt override provider (applies only to subagents). */
+        @Volatile
+        internal var defaultSubagentSystemPromptProvider: (suspend (conversationId: String) -> String?)? = null
+    }
 }

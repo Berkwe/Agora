@@ -145,11 +145,13 @@ class SkillToolProvider(
                     else -> return@withContext ToolExecutionResult("Error: Provide name or names.", isError = true)
                 }
             }
-            "skill_create" -> skillManager.createFile(
-                name = arg("name"),
-                content = arg("content"),
-                description = arg("description"),
-            )
+            "skill_create" -> {
+                val name = arg("name").trim()
+                if (name.isBlank()) {
+                    return@withContext ToolExecutionResult("Error: skill_create requires a non-empty 'name'.", isError = true)
+                }
+                skillManager.createFile(name = name, content = arg("content"), description = arg("description"))
+            }
             "skill_edit" -> {
                 val fileName = arg("name")
                 when (arg("operation").trim().lowercase()) {

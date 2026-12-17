@@ -118,9 +118,9 @@ echo "  [1/4] Building libtalloc.so..."
     "$CC" -fPIC -O2 -shared \
         -Wl,-soname,libtalloc.so \
         -o "$SYSROOT_LIB/libtalloc.so" \
-        talloc.c \
+        "$TALLOC_SRC/talloc.c" \
         -DHAVE_CONFIG_H \
-        -I.
+        -I"$TALLOC_SRC"
 )
 cp "$TALLOC_SRC/talloc.h" "$SYSROOT_INC/"
 echo "  [1/4] Done: $(stat -c%s "$SYSROOT_LIB/libtalloc.so") bytes"

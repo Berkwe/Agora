@@ -71,6 +71,14 @@ fun SettingsSubagentPage(viewModel: ChatViewModel, onBack: () -> Unit) {
     val enabledModels by viewModel.settings.enabledModels.collectAsState()
     val modelAliases by viewModel.settings.modelAliases.collectAsState()
     val customProviders by viewModel.settings.customProviders.collectAsState()
+    val subagentThinking by viewModel.settings.agentPolicies.subagentThinkingLevel.collectAsState()
+    val agentPerm by viewModel.settings.agentPolicies.agentPermissionProfile.collectAsState()
+    val subagentPerm by viewModel.settings.agentPolicies.subagentPermissionProfile.collectAsState()
+    val subagentMcpEnabled by viewModel.settings.agentPolicies.subagentMcpEnabled.collectAsState()
+    val mcpServers by viewModel.settings.mcpServers.collectAsState()
+    val mcpSnapshots by viewModel.mcpServerSnapshots.collectAsState()
+    val subMcpServerPolicies by viewModel.settings.agentPolicies.subagentMcpServerPolicies.collectAsState()
+    val subMcpToolPolicies by viewModel.settings.agentPolicies.subagentMcpToolPolicies.collectAsState()
 
     SettingsSubagentContent(
         subagentToolsEnabled = subagentToolsEnabled,
@@ -92,6 +100,26 @@ fun SettingsSubagentPage(viewModel: ChatViewModel, onBack: () -> Unit) {
         onSubagentMaxConcurrentChange = viewModel.settings::setSubagentMaxConcurrent,
         subagentDeleteEnabled = subagentDeleteEnabled,
         onSubagentDeleteEnabledChange = viewModel.settings::setSubagentDeleteEnabled,
+        policySlot = {
+            SettingsSubagentPolicySection(
+                selectedModelForThinking = subagentRecommendedModel ?: subagentEnabledModels?.firstOrNull(),
+                customProviders = customProviders,
+                subagentThinkingLevel = subagentThinking,
+                onSubagentThinkingLevelChange = viewModel.settings.agentPolicies::setSubagentThinkingLevel,
+                agentPermissionProfile = agentPerm,
+                onAgentPermissionProfileChange = viewModel.settings.agentPolicies::setAgentPermissionProfile,
+                subagentPermissionProfile = subagentPerm,
+                onSubagentPermissionProfileChange = viewModel.settings.agentPolicies::setSubagentPermissionProfile,
+                subagentMcpEnabled = subagentMcpEnabled,
+                onSubagentMcpEnabledChange = viewModel.settings.agentPolicies::setSubagentMcpEnabled,
+                mcpServers = mcpServers,
+                mcpSnapshots = mcpSnapshots,
+                subagentMcpServerPolicies = subMcpServerPolicies,
+                subagentMcpToolPolicies = subMcpToolPolicies,
+                onSubagentMcpServerPolicyChange = viewModel.settings.agentPolicies::setSubagentMcpServerPolicy,
+                onSubagentMcpToolPolicyChange = viewModel.settings.agentPolicies::setSubagentMcpToolPolicy,
+            )
+        },
     )
 }
 
@@ -116,6 +144,7 @@ internal fun SettingsSubagentContent(
     onSubagentMaxConcurrentChange: (Int) -> Unit = {},
     subagentDeleteEnabled: Boolean = false,
     onSubagentDeleteEnabledChange: (Boolean) -> Unit = {},
+    policySlot: (@Composable () -> Unit)? = null,
 ) {
     val allowedModels = remember(subagentEnabledModels, enabledModels) {
         subagentEnabledModels.orEmpty().intersect(enabledModels).sorted()
@@ -370,6 +399,7 @@ internal fun SettingsSubagentContent(
                     )
                 },
             )
+            policySlot?.invoke()
             SettingsGroup(
                 title = stringResource(R.string.subagents_limits_title),
                 items = listOf(

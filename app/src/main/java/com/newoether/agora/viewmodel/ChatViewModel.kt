@@ -762,10 +762,9 @@ class ChatViewModel(
     )
     internal val queuedSends: StateFlow<List<QueuedSend>> get() = currentRuntimeFacade.queuedSends
     val isStopping: StateFlow<Boolean> get() = currentRuntimeFacade.isStopping
-
-    fun removeQueuedSend(id: String) = currentRuntimeFacade.removeQueuedSend(id)
+    fun removeQueuedSend(id: String) = currentRuntimeFacade.removeQueuedSend(id); fun updateQueuedSend(id: String, newText: String) = currentRuntimeFacade.updateQueuedSend(id, newText)
     fun sendQueuedNow() = currentRuntimeFacade.requestQueueDrain()
-
+    fun sendQueuedItemNow(id: String) = chatRuntime.directQueuedSend.sendQueuedItemDirectly(currentConversationId.value, id, phoneClient)
     fun stopGeneration() = chatRuntime.generationStop.stop(currentConversationId.value, phoneClient)
 
     fun regenerate(messageId: String): Boolean = generationController.regenerate(

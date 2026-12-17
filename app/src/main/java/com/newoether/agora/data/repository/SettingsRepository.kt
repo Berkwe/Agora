@@ -217,6 +217,7 @@ class SettingsRepository(
     suspend fun getSubagentModelIds(): Set<String> = settingsManager.subagentModelIds.first()
     val shellDevices: StateFlow<List<ShellDeviceConfig>> = publication.hot(settingsManager.shellDevices, emptyList())
     val mcpToolsEnabled: StateFlow<Boolean> = mcpToolsEnabledFlow()
+    val agentPolicies: AgentPolicyRepository = AgentPolicyRepository(this)
     val mcpServers: StateFlow<List<McpServerConfig>> = publication.hot(settingsManager.mcpServers, emptyList())
     val sandboxEnabled: StateFlow<Boolean> = publication.hot(settingsManager.sandboxEnabled, false)
     val sandboxSharedStorageEnabled: StateFlow<Boolean> =
@@ -772,12 +773,8 @@ class SettingsRepository(
     suspend fun saveLastModelsFetchFingerprint(fingerprint: String) = settingsManager.saveLastModelsFetchFingerprint(fingerprint)
     suspend fun incrementMessagesSent() = settingsManager.incrementMessagesSent()
     suspend fun saveLocalChatModels(models: List<LocalChatModelConfig>) = settingsManager.saveLocalChatModels(models)
-    fun setLocalModelIdleRetentionMinutes(minutes: Int) = scope.launch {
-        settingsManager.saveLocalModelIdleRetentionMinutes(minutes)
-    }
-    fun setLocalLowContextModeEnabled(enabled: Boolean) = scope.launch {
-        settingsManager.saveLocalLowContextModeEnabled(enabled)
-    }
+    fun setLocalModelIdleRetentionMinutes(minutes: Int) = scope.launch { settingsManager.saveLocalModelIdleRetentionMinutes(minutes) }
+    fun setLocalLowContextModeEnabled(enabled: Boolean) = scope.launch { settingsManager.saveLocalLowContextModeEnabled(enabled) }
     fun setLocalInferenceThreads(threads: Int) = scope.launch { settingsManager.saveLocalInferenceThreads(threads) }
     fun setLocalKvCacheType(type: String) = scope.launch { settingsManager.saveLocalKvCacheType(type) }
     suspend fun saveEmbeddingModels(models: List<EmbeddingModelConfig>) = settingsManager.saveEmbeddingModels(models)

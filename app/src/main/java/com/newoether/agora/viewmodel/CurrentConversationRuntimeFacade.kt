@@ -52,4 +52,14 @@ internal class CurrentConversationRuntimeFacade(
             }
         }
     }
+
+    fun updateQueuedSend(queuedSendId: String, newText: String) {
+        val conversationId = currentConversationId.value ?: return
+        val state = registry.getOrCreate(conversationId)
+        scope.launch(ioDispatcher) {
+            state.queueMutationMutex.withLock {
+                state.updateQueuedSendText(queuedSendId, newText)
+            }
+        }
+    }
 }

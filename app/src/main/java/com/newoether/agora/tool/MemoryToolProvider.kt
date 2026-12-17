@@ -236,11 +236,13 @@ class MemoryToolProvider(
                 }
             }
 
-            "memory_create" -> memoryManager.createFile(
-                arg("name"),
-                arg("content"),
-                arg("description")
-            )
+            "memory_create" -> {
+                val name = arg("name").trim()
+                if (name.isBlank()) {
+                    return@withContext ToolExecutionResult("Error: memory_create requires a non-empty 'name'.", isError = true)
+                }
+                memoryManager.createFile(name, arg("content"), arg("description"))
+            }
 
             "memory_edit" -> {
                 val fileName = arg("name")

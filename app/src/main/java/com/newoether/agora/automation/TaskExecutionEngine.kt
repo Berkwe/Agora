@@ -364,24 +364,11 @@ class TaskExecutionEngine(
                     )
                 },
             )
-            val taskContext = (contextOverride ?: captured.context).copy(
+            val generationSnapshot = applyTaskContextOverrides(
+                captured = captured,
                 conversationId = conversationId,
-                toolEffectIdentity = null,
-                todoEnabled = (contextOverride?.todoEnabled ?: true) && captured.context.todoEnabled,
-                goalEnabled = (contextOverride?.goalEnabled ?: true) && captured.context.goalEnabled,
-                planAfterCompact = (contextOverride?.planAfterCompact ?: true) && captured.context.planAfterCompact,
-                plan = captured.context.plan,
-                subagentToolsEnabled = captured.context.subagentToolsEnabled && contextOverride == null,
-                accessPastConversations = captured.context.accessPastConversations && contextOverride == null,
-                // Subagents retain the parent's admitted tools except recursive delegation/history.
-                automationToolsEnabled = contextOverride?.automationToolsEnabled ?: false,
+                contextOverride = contextOverride,
                 foregroundServiceManagedExternally = foregroundServiceManagedExternally,
-            )
-            val generationSnapshot = captured.copy(
-                context = taskContext,
-                automaticCompact = captured.automaticCompact.copy(
-                    generationContext = taskContext,
-                ),
             )
             val fixedTokenCost = generationManager.fixedContextTokenCost(
                 generationSnapshot.config,
