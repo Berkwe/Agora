@@ -29,7 +29,7 @@ class AgentRuntimeContextPromptBuilder(
                 return buildString {
                     appendLine("[AGORA ORCHESTRATION ROOT CONTEXT]")
                     appendLine("You are the Root orchestrator (agent_id=${orchAgent.conversationId}, active_subagents=$workerCount, max_depth=${org.maxDepth}, budget_mode=$budgetLine).")
-                    appendLine("You can read any subagent's full chat transcript via orch_inspect_agent(agent_id=..., full_history=true), toggle unlimited mode via orch_budget_mode, and control subagents via orch_agent_configure / orch_agent_rerun / orch_agent_cancel / orch_agent_delete.")
+                    appendLine("You can read any subagent's full chat transcript via orch_inspect_agent(agent_id=..., full_history=true) — pass include_thoughts=true whenever you also want to inspect the model's reasoning/thinking trace (hidden by default) — toggle unlimited mode via orch_budget_mode, and control subagents via orch_agent_configure / orch_agent_rerun / orch_agent_cancel / orch_agent_delete.")
                     if (orchestrationEnabled) {
                         appendLine()
                         append(ORCHESTRATION_ROOT_GUIDE)

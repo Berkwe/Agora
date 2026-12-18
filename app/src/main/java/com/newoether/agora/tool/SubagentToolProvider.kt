@@ -14,6 +14,7 @@ import kotlinx.serialization.json.*
 class SubagentToolProvider(
     private val manager: SubagentManager,
     private val isSubagentSystemPromptAllowed: () -> Boolean = { true },
+    private val defaultIncludeThoughts: () -> Boolean = { false },
 ) : ToolProvider {
     override fun definitions(ctx: GenerationContext): List<ToolDefinition> {
         if (!ctx.subagentToolsEnabled) return emptyList()
@@ -43,7 +44,7 @@ class SubagentToolProvider(
             definition("agent_read_messages", "Read all chat messages (prompts, replies, tool calls, optional thoughts, and live streaming output) of an owned subagent.", mapOf(
                 "agent_id" to ToolProperty("string", "Subagent conversation ID."),
                 "include_live" to ToolProperty("boolean", "Include live streaming state (default true)."),
-                "include_thoughts" to ToolProperty("boolean", "Include reasoning/thoughts (default false)."),
+                "include_thoughts" to ToolProperty("boolean", "Include reasoning/thinking trace on demand (default false; pass true to inspect thinking)."),
                 "include_tools" to ToolProperty("boolean", "Include tool call segments (default true)."),
                 "full_history" to ToolProperty("boolean", "Return all messages without limit (default true)."),
                 "limit" to ToolProperty("integer", "Max recent messages when full_history=false (default 200)."),
@@ -130,7 +131,7 @@ class SubagentToolProvider(
                 id = string("agent_id"),
                 ctx = ctx,
                 includeLive = (args["include_live"] as? JsonPrimitive)?.booleanOrNull ?: true,
-                includeThoughts = (args["include_thoughts"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                includeThoughts = (args["include_thoughts"] as? JsonPrimitive)?.booleanOrNull ?: (args["includeThoughts"] as? JsonPrimitive)?.booleanOrNull ?: defaultIncludeThoughts(),
                 includeTools = (args["include_tools"] as? JsonPrimitive)?.booleanOrNull ?: true,
                 fullHistory = (args["full_history"] as? JsonPrimitive)?.booleanOrNull ?: true,
                 limit = (args["limit"] as? JsonPrimitive)?.intOrNull ?: 200,

@@ -166,6 +166,8 @@ data class OrchInspectSnapshot(
     val liveSegments: List<OrchLiveSegmentSnapshot> = emptyList(),
     val history: List<OrchHistoryMessageSnapshot> = emptyList(),
     val nextCursorSequence: Long? = null,
+    val thoughtsIncluded: Boolean = false,
+    val hasHiddenThoughts: Boolean = false,
     val truncated: Boolean = false,
     val redactedCount: Int = 0,
 )

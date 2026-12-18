@@ -380,7 +380,7 @@ class AppContainer(
         )
     }
     val subagentToolProvider: com.newoether.agora.tool.SubagentToolProvider by lazy {
-        com.newoether.agora.tool.SubagentToolProvider(subagentManager) { orchestrationSettings.allowSubagentSystemPrompt.value }
+        com.newoether.agora.tool.SubagentToolProvider(subagentManager, { orchestrationSettings.allowSubagentSystemPrompt.value }, { orchestrationSettings.includeThoughtsDefault.value })
     }
 
     val orchestrationSettings: com.newoether.agora.data.OrchestrationSettingsStore by lazy {
@@ -449,7 +449,7 @@ class AppContainer(
     }
 
     val orchestrationToolProvider: com.newoether.agora.tool.OrchestrationToolProvider by lazy {
-        com.newoether.agora.tool.OrchestrationToolProvider(orchestrationCoordinator) { orchestrationSettings.allowSubagentSystemPrompt.value }
+        com.newoether.agora.tool.OrchestrationToolProvider(orchestrationCoordinator, { orchestrationSettings.allowSubagentSystemPrompt.value }, { orchestrationSettings.includeThoughtsDefault.value })
     }
 
     val orchestrationTaskToolProvider: com.newoether.agora.tool.OrchestrationTaskToolProvider by lazy {
