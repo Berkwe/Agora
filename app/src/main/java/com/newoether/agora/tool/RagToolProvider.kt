@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -84,6 +85,7 @@ class RagToolProvider(
                         "offset" to ToolProperty("integer", "Messages to skip (default 0). Prefer after_message_id when paging."),
                         "after_message_id" to ToolProperty("string", "Cursor from previous page's next_after_message_id (overrides offset; returns cursor_not_found if missing)."),
                         "limit" to ToolProperty("integer", "Max messages per page (1-100, default 50)."),
+                        "include_thoughts" to ToolProperty("boolean", "Include model thinking/reasoning trace on demand (default false; pass true to inspect thinking)."),
                     ),
                     required = listOf("conversation_id")
                 )
@@ -360,6 +362,9 @@ class RagToolProvider(
         val limit = ((args["limit"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 50).coerceIn(1, 100)
         val requestedOffset = ((args["offset"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0).coerceAtLeast(0)
         val afterMessageId = (args["after_message_id"] as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
+        val includeThoughts = (args["include_thoughts"] as? JsonPrimitive)?.booleanOrNull
+            ?: (args["includeThoughts"] as? JsonPrimitive)?.booleanOrNull
+            ?: false
 
         return try {
             val conversation = conversations.getSearchableConversation(conversationId, ctx.conversationId)
@@ -402,6 +407,13 @@ class RagToolProvider(
             val page = pageIds.map { pageById.getValue(it) }
             val hasMore = endOffset < totalMessages
             val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+            val parsedEntries = page.map { message ->
+                val segments = message.toolCallJson?.let { raw ->
+                    runCatching { historySegmentJson.decodeFromString<List<MessageSegment>>(raw) }.getOrNull()
+                }.orEmpty()
+                Triple(message, segments, extractThoughts(message.thoughts, segments))
+            }
+            val hasAnyThoughts = parsedEntries.any { it.third != null }
 
             buildJsonObject {
                 put("type", "conversation_read")
@@ -411,20 +423,22 @@ class RagToolProvider(
                 put("offset", offset)
                 put("limit", limit)
                 put("has_more", hasMore)
+                put("thoughts_included", includeThoughts)
+                put("has_hidden_thoughts", !includeThoughts && hasAnyThoughts)
                 if (hasMore) put("next_offset", endOffset) else put("next_offset", JsonNull)
                 put("next_after_message_id", page.lastOrNull()?.id ?: afterMessageId)
                 putJsonArray("messages") {
-                    for (message in page) add(buildJsonObject {
+                    for ((message, segments, thoughts) in parsedEntries) add(buildJsonObject {
                         put("message_id", message.id)
                         put("participant", message.participant.name)
                         put("text", message.text)
+                        if (includeThoughts && thoughts != null) {
+                            put("thoughts", thoughts)
+                        }
                         put("status", message.status.name)
                         put("run_id", message.runId)
                         put("run_sequence", message.runSequence)
                         put("timestamp", dateFormat.format(java.util.Date(message.timestamp)))
-                        val segments = message.toolCallJson?.let { raw ->
-                            runCatching { historySegmentJson.decodeFromString<List<MessageSegment>>(raw) }.getOrNull()
-                        }.orEmpty()
                         terminalErrorSegment(message.status, message.participant, message.text, segments)?.let { failure ->
                             put("error", failure.content)
                             failure.errorCode?.let { put("error_code", it) }
@@ -442,6 +456,16 @@ class RagToolProvider(
                 put("message", failureMessage("conversation_read", e))
             }.toString()
         }
+    }
+
+    private fun extractThoughts(raw: String?, segments: List<MessageSegment>): String? {
+        val direct = raw?.trim()?.takeIf { it.isNotEmpty() }
+        if (direct != null) return direct
+        return segments
+            .filter { it.type == "thought" }
+            .mapNotNull { it.content.trim().takeIf { text -> text.isNotEmpty() } }
+            .joinToString("\n\n")
+            .takeIf { it.isNotEmpty() }
     }
 
     /** One readable sentence for tool output; the raw exception stays in the debug log. */

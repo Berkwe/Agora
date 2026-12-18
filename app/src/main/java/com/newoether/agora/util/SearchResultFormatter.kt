@@ -202,8 +202,10 @@ object SearchResultFormatter {
                 val participant = (obj["participant"] as? JsonPrimitive)?.content ?: ""
                 val role = if (participant == "USER") userRole else modelRole
                 val text = (obj["text"] as? JsonPrimitive)?.content ?: ""
+                val thoughts = (obj["thoughts"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
                 val error = (obj["error"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != text }
-                "$role: $text" + error?.let { "\n$it" }.orEmpty()
+                val thoughtPrefix = thoughts?.let { "[Thinking]\n$it\n\n" }.orEmpty()
+                "$role: $thoughtPrefix$text" + error?.let { "\n$it" }.orEmpty()
             }
         } else {
             context.getString(R.string.conversation_read_empty)
