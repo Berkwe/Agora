@@ -693,6 +693,14 @@ class GenerationRequestBuilder(
             ?: conversation?.systemPromptId
             ?: promptSettings.activeSystemPromptId
         val entry = promptSettings.systemPrompts.find { it.id == targetPromptId }
+        check(targetPromptId !in memoryManager.blockedPrompts) { "Review the system prompt conflict before sending." }
+        if (memoryManager.activeBlocked && entry != null) {
+            check(sequenceOf(entry.resolvedSystemItems, entry.resolvedUserItems, entry.resolvedAssistantItems)
+                .flatten().none { it.value == PredefinedVariables.ACTIVE_MEMORY &&
+                    it.type == com.newoether.agora.data.PromptItemType.PREDEFINED }) {
+                "Review the Active Memory conflict before sending."
+            }
+        }
         // The active-memory access switch only governs the tools. The prompt always carries the
         // stored active memory so turning the tools off cannot erase context. It is frozen here,
         // once per Run, rather than re-read on every Provider pass.
@@ -776,21 +784,11 @@ class GenerationRequestBuilder(
         return if (parts.isEmpty()) null else parts.joinToString("\n\n")
     }
 
-    private suspend fun resolvePromptTemplate(
-        promptTemplate: GenerationPromptTemplate,
-        activeModel: String,
-    ): ResolvedPrompt = resolveGenerationPromptTemplate(
-        promptTemplate = promptTemplate,
-        modelId = providerRegistry.canonicalModelId(activeModel),
-    )
+    private suspend fun resolvePromptTemplate(promptTemplate: GenerationPromptTemplate, activeModel: String): ResolvedPrompt =
+        resolveGenerationPromptTemplate(promptTemplate = promptTemplate, modelId = providerRegistry.canonicalModelId(activeModel))
 
     companion object {
-        /** Process-wide runtime identity provider for orchestration and classic subagents. */
-        @Volatile
-        internal var defaultAgentIdentityPromptProvider: (suspend (conversationId: String) -> String?)? = null
-
-        /** Process-wide per-subagent custom system prompt override provider (applies only to subagents). */
-        @Volatile
-        internal var defaultSubagentSystemPromptProvider: (suspend (conversationId: String) -> String?)? = null
+        @Volatile internal var defaultAgentIdentityPromptProvider: (suspend (conversationId: String) -> String?)? = null
+        @Volatile internal var defaultSubagentSystemPromptProvider: (suspend (conversationId: String) -> String?)? = null
     }
 }

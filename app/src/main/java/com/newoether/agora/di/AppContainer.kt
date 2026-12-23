@@ -127,6 +127,11 @@ class AppContainer(
 
     @Volatile
     private var processServicesStarted = false
+    internal val peerSync by lazy {
+        val root = java.io.File(appContext.noBackupFilesDir, "library-sync")
+        val owner = com.newoether.agora.sync.LibraryNative(appContext.filesDir, root, settingsManager, memoryManager, skillManager)
+        com.newoether.agora.sync.PeerSyncService(appContext, database, appScope, com.newoether.agora.sync.LibraryGrants(root, owner))
+    }
 
     /** Starts necessary process work after the narrow conversation list has published. */
     @Synchronized
@@ -136,6 +141,9 @@ class AppContainer(
         taskManager.start()
         automationScheduler.start()
         processServicesStarted = true
+        appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (peerSync.state.value.enabled) peerSync.resume()
+        }
         appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 if (database.maintenanceDebtDao().hasDebt()) MaintenanceDebtWorker.schedule()
@@ -205,7 +213,7 @@ class AppContainer(
 
     val localProvider: LocalProvider by lazy { LocalProvider(appContext, settingsRepository) }
 
-    /** Account sign-ins backing the ChatGPT and DeepSeek Account providers. */
+    /** Account sign-ins backing account-based providers. */
     val chatGptAccount: com.newoether.agora.auth.ChatGptAccount by lazy {
         com.newoether.agora.auth.ChatGptAccount(appContext)
     }
@@ -213,9 +221,14 @@ class AppContainer(
         com.newoether.agora.auth.DeepSeekAccount(appContext, currentAppVersion())
     }
 
+    val openCodeAccount: com.newoether.agora.auth.OpenCodeAccount by lazy {
+        com.newoether.agora.auth.OpenCodeAccount(appContext, currentAppVersion())
+    }
+
     fun oauthAccount(providerName: String): com.newoether.agora.auth.OAuthAccount? = when (providerName) {
         com.newoether.agora.util.Constants.PROVIDER_CHATGPT -> chatGptAccount
         com.newoether.agora.util.Constants.PROVIDER_DEEPSEEK_ACCOUNT -> deepSeekAccount
+        com.newoether.agora.util.Constants.PROVIDER_OPENCODE_ACCOUNT -> openCodeAccount
         else -> null
     }
 
@@ -256,6 +269,8 @@ class AppContainer(
                     com.newoether.agora.api.openai.ChatGptProvider(chatGptAccount),
                 com.newoether.agora.util.Constants.PROVIDER_DEEPSEEK_ACCOUNT to
                     com.newoether.agora.api.openai.DeepSeekAccountProvider(deepSeekAccount, currentAppVersion()),
+                com.newoether.agora.util.Constants.PROVIDER_OPENCODE_ACCOUNT to
+                    com.newoether.agora.api.openai.OpenCodeAccountProvider(openCodeAccount, currentAppVersion()),
             ),
         )
     }
@@ -625,6 +640,7 @@ class AppContainer(
     // Built on the first browser connection, so app start never touches conversation data here.
     private val webUiSync: com.newoether.agora.webui.WebUiSync by lazy {
         com.newoether.agora.webui.WebUiSync(
+            peerSync = { peerSync },
             conversations = conversationRepository,
             registry = conversationStateRegistry,
             executionCoordinator = conversationExecutionCoordinator,
@@ -635,6 +651,7 @@ class AppContainer(
             customProviders = settingsRepository.customProviders,
             openChatSession = { scope ->
                 com.newoether.agora.webui.WebUiChatSession(
+                    peerDraft = com.newoether.agora.viewmodel.PeerNewChatScope(application as? com.newoether.agora.AgoraApplication, scope),
                     generation = chatRuntime.messageGeneration,
                     generationStop = chatRuntime.generationStop,
                     clients = chatRuntime.clients,

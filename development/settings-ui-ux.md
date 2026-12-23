@@ -162,6 +162,11 @@ monospace body and bottom-following scroll inside a 20 dp rounded surface.
 
 ## Sandbox storage usage
 
+Both variants keep the private sandbox, Browse Files and picker-based attachments. Only F-Droid
+offers the optional shared volume and Android permission action. Play omits the mount, legacy
+and all-files grants, and settings queries. Treat any saved shared-volume preference as off in
+Play without overwriting it, even if a previous installation had permission.
+
 The Sandbox dashboard displays approximate private regular-file usage from the root filesystem
 and the separate home directory, including attachments. It does not follow symbolic links or count
 `/mnt/shared`. Show the used size only; there is no enforced 2 GiB sandbox quota, capacity denominator
@@ -310,7 +315,7 @@ Revised 2026-11-22 (owner-approved): request ledger, statistics-card layout, in-
 Rich and plain views edit one source with identical body typography. The field consumes leftover
 vertical drag and fling distance.
 Material decoration surrounds the scrollable text, and rounded variable backgrounds track the actual
-glyph layout. Add Variable uses the selected role pill's width and height as minimums. Plain Text
+glyph layout. Add Variable wraps its icon and translated label, with the role pill's minimum height. Plain Text
 uses the same height and the outlined selection pill from Vision. Its selected fill and content
 match Add Variable's secondaryContainer and onSecondaryContainer. Keep these actions together
 with the role tab gap and allow wrapping for long translations. The picker uses
@@ -441,8 +446,8 @@ in the existing editor. Source links retain the established external-link icon a
 
 ## Welcome provider selection
 
-Show ChatGPT Account, DeepSeek Account and Local first. Follow with hosted providers,
-Ollama, saved custom providers and Custom. Both browser accounts use the same welcome
+Show ChatGPT Account, DeepSeek Account, OpenCode Account and Local first. Follow with hosted providers,
+Ollama, saved custom providers and Custom. All browser accounts use the same welcome
 card and 36 dp brand icon as the API key form. Place the full-width sign-in, cancel or
 sign-out action below the title. Account details remain in Settings.
 

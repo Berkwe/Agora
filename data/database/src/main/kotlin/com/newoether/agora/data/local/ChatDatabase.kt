@@ -34,6 +34,14 @@ import com.newoether.agora.data.local.migration.MIGRATION_48_49
 import com.newoether.agora.data.local.migration.MIGRATION_49_50
 import com.newoether.agora.data.local.migration.MIGRATION_50_51
 import com.newoether.agora.data.local.migration.MIGRATION_51_52
+import com.newoether.agora.data.local.migration.MIGRATION_52_53
+import com.newoether.agora.data.local.migration.MIGRATION_53_54
+import com.newoether.agora.data.local.migration.MIGRATION_54_55
+import com.newoether.agora.data.local.migration.MIGRATION_55_56
+import com.newoether.agora.data.local.migration.MIGRATION_56_57
+import com.newoether.agora.data.local.migration.MIGRATION_57_58
+import com.newoether.agora.data.local.migration.MIGRATION_58_59
+import com.newoether.agora.data.local.migration.installSyncInvalidation
 import com.newoether.agora.data.local.migration.MIGRATION_45_46
 import com.newoether.agora.data.local.migration.MIGRATION_43_44
 import com.newoether.agora.data.local.migration.MIGRATION_42_43
@@ -73,6 +81,14 @@ import java.util.concurrent.Executor
         OrchSubscriptionEntity::class,
         OrchEventEntity::class,
         OrchResourceLockEntity::class,
+        SyncRoot::class,
+        SyncFact::class,
+        SyncMembership::class,
+        SyncDetail::class,
+        SyncLifecycle::class,
+        SyncRemoval::class,
+        SyncDraftClock::class,
+        SyncRunHint::class,
     ],
     version = ChatDatabase.CURRENT_VERSION,
     exportSchema = true
@@ -108,9 +124,10 @@ abstract class ChatDatabase : RoomDatabase() {
     abstract fun usageLedgerDao(): UsageLedgerDao
     abstract fun orchestrationDao(): OrchestrationDao
     abstract fun orchestrationTaskDao(): OrchestrationTaskDao
+    abstract fun syncHistoryDao(): SyncHistoryDao
 
     companion object {
-        const val CURRENT_VERSION = 52
+        const val CURRENT_VERSION = 59
         const val DB_NAME = "agora_db"
 
         val ALL_MIGRATIONS = listOf(
@@ -305,6 +322,13 @@ abstract class ChatDatabase : RoomDatabase() {
             MIGRATION_49_50,
             MIGRATION_50_51,
             MIGRATION_51_52,
+            MIGRATION_52_53,
+            MIGRATION_53_54,
+            MIGRATION_54_55,
+            MIGRATION_55_56,
+            MIGRATION_56_57,
+            MIGRATION_57_58,
+            MIGRATION_58_59,
         )
 
         fun inspectCompatibility(context: Context): DatabaseCompatibility {
@@ -347,6 +371,7 @@ abstract class ChatDatabase : RoomDatabase() {
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         installAttachmentReferenceTriggers(db)
+                        installSyncInvalidation(db)
                     }
                 })
             queryCallback?.let { callback ->
