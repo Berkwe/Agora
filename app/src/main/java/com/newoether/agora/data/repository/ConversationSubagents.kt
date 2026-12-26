@@ -110,7 +110,7 @@ internal suspend fun ConversationRepository.persistSubagentTerminal(
 ) {
     val messageId = terminalMessageId ?: return
     val child = chatDao.getConversation(childId) ?: return
-    if (child.origin != "subagent") return
+    if (child.origin == "orchestration") return
     val parentId = child.parentConversationId ?: return
     // The delegation worker owns completion across Compact and ordinary Run handoffs.
     if (subagentJobs.value[childId] != null) return

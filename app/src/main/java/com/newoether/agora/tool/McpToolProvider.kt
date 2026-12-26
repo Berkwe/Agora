@@ -65,7 +65,7 @@ class McpToolProvider(
     override fun definitions(ctx: GenerationContext): List<ToolDefinition> {
         val policy = ctx.mcpAccessPolicy
         if (!ctx.mcpToolsEnabled || policy?.enabled == false) return emptyList()
-        val servers = registry.enabledServerNames(policy)
+        val servers = if (policy == null) registry.enabledServerNames() else registry.enabledServerNames(policy)
         if (servers.isEmpty()) return definitions
         val note = serverNote(servers)
         return definitions.map { definition ->
@@ -142,7 +142,8 @@ class McpToolProvider(
                 if (root.keys.any { it !in setOf("limit", "offset") } ||
                     limit == null || limit !in 1..50 || offset == null || offset < 0
                 ) return error("Invalid list arguments: limit must be 1..50 and offset >= 0")
-                ToolExecutionResult(registry.listServers(limit, offset, policy))
+                val listed = if (policy == null) registry.listServers(limit, offset) else registry.listServers(limit, offset, policy)
+                ToolExecutionResult(listed)
             }
             SEARCH -> {
                 val query = root.string("query")
@@ -153,7 +154,11 @@ class McpToolProvider(
                     query == null || ("server_id" in root && server == null) ||
                     limit == null || limit !in 1..10 || offset == null || offset < 0
                 ) return error("Invalid search arguments: query must be a string, server_id an optional string, limit 1..10 and offset >= 0")
-                registry.searchTools(query, server, limit, offset, policy)
+                if (policy == null) {
+                    registry.searchTools(query, server, limit, offset)
+                } else {
+                    registry.searchTools(query, server, limit, offset, policy)
+                }
             }
             CALL -> {
                 val id = root.string("tool_id")?.takeIf(String::isNotBlank)
@@ -161,16 +166,20 @@ class McpToolProvider(
                 if (root.keys != setOf("tool_id", "arguments") || id == null || inner == null) {
                     return error("mcp_call_tool requires an exact tool_id and an arguments JSON object")
                 }
-                registry.execute(
-                    publicName = id,
-                    arguments = inner.toString(),
-                    policy = policy,
-                    confirmAsk = confirmMcpCall?.let { callback ->
-                        { serverName, toolName, toolArgs ->
-                            callback(serverName, "MCP $toolName: ${toolArgs.take(180)}", ctx?.conversationId)
-                        }
-                    },
-                )
+                if (policy == null && confirmMcpCall == null) {
+                    registry.execute(publicName = id, arguments = inner.toString())
+                } else {
+                    registry.execute(
+                        publicName = id,
+                        arguments = inner.toString(),
+                        policy = policy,
+                        confirmAsk = confirmMcpCall?.let { callback ->
+                            { serverName, toolName, toolArgs ->
+                                callback(serverName, "MCP $toolName: ${toolArgs.take(180)}", ctx?.conversationId)
+                            }
+                        },
+                    )
+                }
             }
             else -> error("Unknown MCP entry: $name")
         }

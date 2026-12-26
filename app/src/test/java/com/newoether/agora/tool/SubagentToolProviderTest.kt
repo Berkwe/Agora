@@ -22,8 +22,10 @@ class SubagentToolProviderTest {
     @Test fun definitionsExposeOnlyEnabledIdsAndNoToolsInChildrenOrCompact() {
         assertTrue(provider.definitions(context.copy(subagentToolsEnabled = false)).isEmpty())
         val definitions = provider.definitions(context)
-        assertEquals(listOf("agent_spawn", "agent_send_message", "agent_wait", "agent_list", "agent_stop"),
-            definitions.map { it.function.name })
+        assertEquals(
+            listOf("agent_spawn", "agent_configure", "agent_send_message", "agent_wait", "agent_list", "agent_read_messages", "agent_stop"),
+            definitions.map { it.function.name },
+        )
         val description = definitions.first().function.description
         assertTrue(description.contains("Provider:one"))
         assertTrue(description.contains("Provider:two"))
@@ -64,7 +66,7 @@ class SubagentToolProviderTest {
         val empty = provider.definitions(restricted.copy(subagentModelIds = emptyList())).first().function.description
         assertTrue(empty.contains("Available model IDs: []"))
         assertFalse(empty.contains("Provider:one") || empty.contains("Provider:two"))
-        assertEquals(5, provider.definitions(restricted.copy(subagentModelIds = emptyList())).size)
+        assertEquals(7, provider.definitions(restricted.copy(subagentModelIds = emptyList())).size)
     }
 
     @Test fun nullAndEmptyCandidatesDoNotExposeGlobalIdsOrReachSpawnManager() = runTest {
@@ -75,11 +77,11 @@ class SubagentToolProviderTest {
             assertTrue(description.contains("Available model IDs: []"))
             assertFalse(description.contains("Provider:one") || description.contains("Provider:two"))
             assertFalse(description.contains("Recommended model ID"))
-            assertEquals(5, provider.definitions(unavailable).size)
+            assertEquals(7, provider.definitions(unavailable).size)
             assertTrue(provider.executeOneShotResult("agent_spawn",
                 """{"name":"Worker","model_id":"Provider:one","task":"Task"}""", unavailable).isError)
         }
-        coVerify(exactly = 0) { manager.spawn(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { manager.spawn(any(), any(), any(), any(), any()) }
     }
 
     @Test fun recommendationNeverFillsMissingModelOrOverridesAnExplicitChoice() = runTest {
@@ -87,16 +89,16 @@ class SubagentToolProviderTest {
             subagentRecommendedModel = "Provider:two")
         assertTrue(provider.executeOneShotResult("agent_spawn",
             """{"name":"Worker","task":"Task"}""", recommended).isError)
-        coVerify(exactly = 0) { manager.spawn(any(), any(), any(), any()) }
-        coEvery { manager.spawn("Worker", "Provider:one", "Task", recommended) } returns "child"
+        coVerify(exactly = 0) { manager.spawn(any(), any(), any(), any(), any()) }
+        coEvery { manager.spawn("Worker", "Provider:one", "Task", recommended, any()) } returns "child"
         assertFalse(provider.executeOneShotResult("agent_spawn",
             """{"name":"Worker","model_id":"Provider:one","task":"Task"}""", recommended).isError)
-        coVerify(exactly = 1) { manager.spawn("Worker", "Provider:one", "Task", recommended) }
-        coVerify(exactly = 0) { manager.spawn(any(), "Provider:two", any(), any()) }
+        coVerify(exactly = 1) { manager.spawn("Worker", "Provider:one", "Task", recommended, any()) }
+        coVerify(exactly = 0) { manager.spawn(any(), "Provider:two", any(), any(), any()) }
     }
 
     @Test fun spawnAndWaitReturnExactConversationAndCompletionReceipts() = runTest {
-        coEvery { manager.spawn("Worker", "Provider:one", "Task", context) } returns "child"
+        coEvery { manager.spawn("Worker", "Provider:one", "Task", context, any()) } returns "child"
         val spawn = Json.parseToJsonElement(provider.execute("agent_spawn",
             """{"name":"Worker","model_id":"Provider:one","task":"Task"}""", context)).jsonObject
         assertEquals("child", spawn["agent_id"]?.jsonPrimitive?.content)

@@ -391,11 +391,10 @@ class GenerationRequestBuilder(
                 shellDevices = context.shellDevices.toList(),
             ),
         )
-        val effectiveSubagentMcp = if (isSubagent) settings.agentPolicies.effectiveSubagentMcpPolicy() else context.mcpAccessPolicy
-        val effectivePermission = if (isSubagent) settings.agentPolicies.effectiveSubagentPermissionProfile() else context.permissionProfile
-        val subagentThinking = if (isSubagent && effectiveSettings.thinkingLevel == null) {
-            settings.agentPolicies.subagentThinkingLevel.value
-        } else null
+        val policies = runCatching { settings.agentPolicies }.getOrNull()
+        val effectiveSubagentMcp = if (isSubagent && policies != null) policies.effectiveSubagentMcpPolicy() else context.mcpAccessPolicy
+        val effectivePermission = if (isSubagent && policies != null) policies.effectiveSubagentPermissionProfile() else context.permissionProfile
+        val subagentThinking = if (isSubagent && effectiveSettings.thinkingLevel == null) policies?.subagentThinkingLevel?.value else null
         val adjustedConfig = if (subagentThinking != null) {
             ordinaryConfig.copy(
                 thinkingEnabled = !subagentThinking.equals("off", ignoreCase = true),
@@ -412,7 +411,7 @@ class GenerationRequestBuilder(
                 automationCaller = automationCaller,
                 subagentToolsEnabled = context.subagentToolsEnabled && !isSubagent,
                 accessPastConversations = context.accessPastConversations && !isSubagent,
-                mcpToolsEnabled = if (isSubagent) (context.mcpToolsEnabled && effectiveSubagentMcp?.enabled == true) else context.mcpToolsEnabled,
+                mcpToolsEnabled = if (isSubagent && policies != null) (context.mcpToolsEnabled && effectiveSubagentMcp?.enabled == true) else context.mcpToolsEnabled,
                 mcpAccessPolicy = effectiveSubagentMcp,
                 permissionProfile = effectivePermission,
                 thinkingLevelOverride = subagentThinking,
@@ -583,6 +582,7 @@ class GenerationRequestBuilder(
         val enabledModelIds = settings.enabledModels.value.toSet()
         val subagentModelIds = settings.subagentEnabledModels.value.orEmpty()
             .intersect(enabledModelIds).sorted()
+        val agentPolicies = runCatching { settings.agentPolicies }.getOrNull()
         val genCtx = GenerationContext(
             phoneEnabled = PHONE_USE_SUPPORTED && phoneToolsEnabled && phoneConfig.enabled,
             phoneMode = phoneConfig.mode,
@@ -635,8 +635,8 @@ class GenerationRequestBuilder(
             imageGenSize = settings.imageGenSize.value,
             automationToolsEnabled = settings.automationToolsEnabled.value,
             mcpToolsEnabled = settings.mcpToolsEnabled.value,
-            permissionProfile = settings.agentPolicies.agentPermissionProfile.value,
-            mcpAccessPolicy = settings.agentPolicies.effectiveMainMcpPolicy(),
+            permissionProfile = agentPolicies?.agentPermissionProfile?.value ?: com.newoether.agora.model.AgentPermissionProfile.DEFAULT,
+            mcpAccessPolicy = agentPolicies?.effectiveMainMcpPolicy(),
             shellEnabled = effectiveSettings.shellEnabled ?: settings.shellEnabled.value,
             disabledToolGroups = effectiveSettings.disabledToolGroups.orEmpty(),
             shellDevices = settings.shellDevices.value,
