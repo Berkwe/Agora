@@ -62,9 +62,13 @@ class McpToolProvider(
         )
     }
 
+    private fun mcpPolicyOf(ctx: GenerationContext): com.newoether.agora.model.AgentMcpPolicy? =
+        runCatching { ctx.mcpAccessPolicy }.getOrNull()
+
     override fun definitions(ctx: GenerationContext): List<ToolDefinition> {
-        val policy = ctx.mcpAccessPolicy
-        if (!ctx.mcpToolsEnabled || policy?.enabled == false) return emptyList()
+        if (!ctx.mcpToolsEnabled) return emptyList()
+        val policy = mcpPolicyOf(ctx)
+        if (policy?.enabled == false) return emptyList()
         val servers = if (policy == null) registry.enabledServerNames() else registry.enabledServerNames(policy)
         if (servers.isEmpty()) return definitions
         val note = serverNote(servers)
@@ -102,9 +106,8 @@ class McpToolProvider(
         arguments: String,
         ctx: GenerationContext,
     ): ToolExecutionResult {
-        if (!ctx.mcpToolsEnabled || ctx.mcpAccessPolicy?.enabled == false) {
-            return error("MCP tools are disabled for this agent")
-        }
+        if (!ctx.mcpToolsEnabled) return error("MCP tools are disabled in Settings")
+        if (mcpPolicyOf(ctx)?.enabled == false) return error("MCP tools are disabled for this agent")
         return route(name, arguments, ctx = ctx)
     }
 
@@ -113,7 +116,11 @@ class McpToolProvider(
         arguments: String,
         ctx: GenerationContext,
     ): Flow<ToolExecutionEvent> = flow {
-        if (!ctx.mcpToolsEnabled || ctx.mcpAccessPolicy?.enabled == false) {
+        if (!ctx.mcpToolsEnabled) {
+            emit(ToolExecutionEvent.Completed(error("MCP tools are disabled in Settings")))
+            return@flow
+        }
+        if (mcpPolicyOf(ctx)?.enabled == false) {
             emit(ToolExecutionEvent.Completed(error("MCP tools are disabled for this agent")))
             return@flow
         }
@@ -133,7 +140,7 @@ class McpToolProvider(
         root: JsonObject? = parseObject(arguments),
         ctx: GenerationContext? = null,
     ): ToolExecutionResult {
-        val policy = ctx?.mcpAccessPolicy
+        val policy = ctx?.let(::mcpPolicyOf)
         if (root == null) return error("MCP tools require a complete JSON object")
         return when (name) {
             LIST -> {

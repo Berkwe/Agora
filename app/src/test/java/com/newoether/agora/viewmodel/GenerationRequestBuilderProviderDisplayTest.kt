@@ -74,7 +74,7 @@ class GenerationRequestBuilderProviderDisplayTest {
                     assertEquals(todo, context.todoEnabled)
                     assertEquals(subagent, context.subagentToolsEnabled)
                     assertEquals(if (todo) 2 else 0, todoTools.definitions(context).size)
-                    assertEquals(if (subagent) 5 else 0, subagentTools.definitions(context).size)
+                    assertEquals(if (subagent) 7 else 0, subagentTools.definitions(context).size)
                     assertTrue(context.shellEnabled)
                     assertTrue(context.accessPastConversations)
                 }
