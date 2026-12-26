@@ -96,6 +96,10 @@ data class SyncMessageRow(
     val planSnapshotJson: String? = null,
 )
 
+data class SyncFrozenPlan(val id: String, val planSnapshotJson: String?)
+
+data class SyncRunBytes(val runId: String, val payload: Long, val extras: Long, val segments: Long)
+
 data class SyncRowKey(
     val id: String, val runId: String, val parentId: String?, val runSequence: Long,
     val participant: Participant, val status: MessageStatus, val timestamp: Long,
@@ -111,8 +115,35 @@ data class ShareStamp(val conversationId: String, val root: String, val full: Bo
 )
 data class SyncMembership(val root: String, val member: String, val conversationId: String, val plan: String)
 
+data class AnswerBinding(val root: String, val wireId: String, val localId: String, val runId: String)
+
+private const val ANSWER_BINDING = """
+    SELECT f.root,f.wireId,f.localId,m.runId FROM sync_facts f
+    JOIN messages m ON m.id=f.localId JOIN sync_roots r ON r.root=f.root
+    WHERE f.kind='message' AND r.pair=:pair AND r.full=1 AND r.conversationId IS NOT NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM sync_removed d WHERE d.root=f.root AND d.wireId=f.wireId)
+"""
+
 @Dao
 interface SyncHistoryDao : SyncLifecycleDao {
+    @Query("SELECT text FROM messages WHERE id=:id AND participant='MODEL'")
+    suspend fun answerText(id: String): String?
+
+    @Query("SELECT attachmentMeta FROM messages WHERE id=:id AND participant='USER'")
+    suspend fun userVideoMeta(id: String): String?
+
+    @Query(ANSWER_BINDING + " AND m.participant='USER' AND f.root=:root AND f.wireId=:wire")
+    suspend fun videoByWire(pair: String, root: String, wire: String): AnswerBinding?
+
+    @Query(ANSWER_BINDING + """ AND m.participant='MODEL' AND f.localId=:id AND f.root IN (
+        SELECT root FROM sync_roots WHERE conversationId=(SELECT conversationId FROM messages WHERE id=:id)
+        UNION SELECT root FROM sync_members WHERE conversationId=(SELECT conversationId FROM messages WHERE id=:id))""")
+    suspend fun answerByLocal(pair: String, id: String): AnswerBinding?
+
+    @Query(ANSWER_BINDING + " AND m.participant='MODEL' AND f.root=:root AND f.wireId=:wire")
+    suspend fun answerByWire(pair: String, root: String, wire: String): AnswerBinding?
+
     @Query("SELECT * FROM sync_members WHERE root = :root")
     suspend fun members(root: String): List<SyncMembership>
 
@@ -204,6 +235,12 @@ interface SyncHistoryDao : SyncLifecycleDao {
     @Query("SELECT * FROM sync_facts WHERE root = :root")
     suspend fun facts(root: String): List<SyncFact>
 
+    @Query("SELECT * FROM sync_facts WHERE root=:root AND kind='run'")
+    suspend fun runFacts(root: String): List<SyncFact>
+
+    @Query("SELECT * FROM sync_facts WHERE root=:root AND kind='message' AND localId IN (:ids)")
+    suspend fun messageFacts(root: String, ids: List<String>): List<SyncFact>
+
     // Free the local key for a new immutable revision without losing the old wire barrier.
     @Query("UPDATE sync_facts SET localId = 'retired:' || wireId WHERE root = :root AND wireId IN (:ids)")
     suspend fun detachFacts(root: String, ids: List<String>)
@@ -231,6 +268,15 @@ interface SyncHistoryDao : SyncLifecycleDao {
 
     @Query("SELECT count(*) FROM messages WHERE conversationId = :id")
     suspend fun messageCount(id: String): Int
+
+    @Query("""
+        SELECT runId, sum(length(cast(text AS BLOB)) + coalesce(length(cast(modelName AS BLOB)), 0)) AS payload,
+            sum(length(cast(images AS BLOB)) + coalesce(length(cast(attachmentMeta AS BLOB)), 0) +
+                coalesce(length(cast(thoughts AS BLOB)), 0) + coalesce(length(cast(thoughtTitle AS BLOB)), 0)) AS extras,
+            coalesce(sum(length(cast(toolCallJson AS BLOB))), 0) AS segments
+        FROM messages WHERE conversationId = :id AND runId IN (:runs) GROUP BY runId
+    """)
+    suspend fun runBytes(id: String, runs: List<String>): List<SyncRunBytes>
 
     @Query("""
         SELECT coalesce(sum(length(cast(text AS BLOB)) + coalesce(length(cast(modelName AS BLOB)), 0)), 0)
@@ -270,6 +316,13 @@ interface SyncHistoryDao : SyncLifecycleDao {
     @Query("""SELECT id, runId, parentId, runSequence, participant, status, timestamp
         FROM messages WHERE conversationId = :id ORDER BY id""")
     suspend fun rowKeys(id: String): List<SyncRowKey>
+
+    @Query("""SELECT id, runId, parentId, runSequence, participant, status, timestamp
+        FROM messages WHERE conversationId = :id AND runId IN (:runs) ORDER BY id""")
+    suspend fun keysForRuns(id: String, runs: List<String>): List<SyncRowKey>
+
+    @Query("SELECT id, planSnapshotJson FROM messages WHERE id IN (:ids)")
+    suspend fun frozenPlans(ids: List<String>): List<SyncFrozenPlan>
 
     @Query("SELECT * FROM sync_details WHERE root = :root AND localId IN (:ids)")
     suspend fun pageDetails(root: String, ids: List<String>): List<SyncDetail>

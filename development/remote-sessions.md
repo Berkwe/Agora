@@ -97,8 +97,9 @@ Native mutations have a 210-second mobile read/whole-call budget, enclosing Filo
 180-second private request, 90-second executor readiness and 60-second protected
 creation budgets. Ordinary reads retain their shorter timeout. Cancellation still
 closes only the request; a timeout never grants permission to replay accepted input.
-Native approvals remain with their owner. Remote supports raw photo/file uploads as defined
-below; approval handling, transcript editing, branching and tool-execution controls remain unsupported.
+Remote can answer a verified Codex Desktop command or file-change request once.
+The native owner retains its original approval surface. Session-wide grants and secret
+input stay on Desktop. Transcript editing and branching remain unsupported.
 
 ## Canonical identity and source-qualified control
 
@@ -320,7 +321,13 @@ path above; it never takes over an active or unknown native writer.
 Opening publishes only the latest bounded packet and settles at its bottom, including when
 it contains only tool/thinking records. Never scan older packets for ordinary text or a group
 boundary before publication. Older pages load only at the actual upward list edge; each
-request publishes one bounded packet and never merges into an existing rendered fragment.
+upward gesture can publish a batch of up to eight scoped packets, stopping at about
+52 estimated lines, 512 records or 2 MiB of estimated decoded text. A single packet can
+cross an estimate. The display group still splits at 512 records. A short opening can
+trigger one edge fill. Measure the collapsed layout under the switching cover, wait for
+that bounded fill and settle at the new bottom before revealing the list. Only an
+upward gesture may request further batches. Cap the user-text height estimate at the
+collapsed preview. Keep legacy single-packet paging and sealed fragments intact.
 Thinking/Tool Call groups may span pages.
 Legacy continuation hints never trigger group completion. Existing live-tail updates still
 bridge genuine gaps before merging. Bodies stay in the original bounded LRU. Each node
@@ -340,6 +347,19 @@ Already admitted IDs and presentation-page membership remain resident and immuta
 older pages arrive or body caches are evicted. Existing rendered fragments never merge with
 an incoming older fragment. ChatMessage.displayPageId expresses this boundary to the
 canonical MessageList turn builder; ordinary null-boundary grouping remains unchanged.
+Remote shares Chat's Haptic Feedback preference and platform controller. A successful
+opening confirms once after layout settles, including the optional opening fill and
+each parent/child switch. Drafts, page prepends, background refreshes and failed or
+superseded loads do not confirm. Use selection feedback for model, effort, tier,
+permission and admitted attachment batches. Stop uses interruption feedback.
+Only the foreground, uncovered conversation can request Chat's answering texture.
+Its hydrated answer must match the live turn and current tail. Waiting for a reply,
+compact, tool activity, thinking, losing presentation or disabling feedback ends it.
+
+On return to the catalog, the outgoing conversation keeps its tools row and measured
+inset through the page exit. Stop agent observation and input as soon as the page loses focus.
+The drag collector follows both the selected conversation and its list. The list
+survives parent/child navigation while each conversation has its own gesture state.
 Automatic history paging must compare the authoritative first message ID with the measured
 index-zero LazyColumn key. Topology publication, scroll-isolated render publication and
 measurement are separate steps; an old layout must not trigger another cursor request.
@@ -563,8 +583,12 @@ Native None, when supported, and default tier remain selectable on their sliders
 Unknown current values do not open a falsely preselected panel.
 Ordinary ChatApp defaults and panels remain unchanged. Ultra remains Ultra. Unsupported
 none/budget/tier options are absent/disabled; unknown current values stay unknown.
-Explicit Thinking and Service Tier choices update their presentation optimistically and keep
-both controls usable while native confirmation is pending. Native runtime remains authoritative;
+Explicit Thinking and Service Tier choices and Codex Desktop permission changes update
+optimistically. Keep the editors usable while native confirmation is pending. Preserve
+Full access confirmation before projecting the selection. Serialize the separate permission
+and settings endpoints. A Codex Desktop Send or model selection may wait behind these
+writes. Keep only the latest action and discard it on failure or a change of draft,
+attachments, turn, access binding or selection. Native runtime remains authoritative;
 this transient projection must not fabricate an applied native setting or overwrite runtime.
 For one exact native access binding, serialize setting mutations and merge newer unsent choices
 into a bounded latest patch. Shared canonical draft identity never merges pending settings across
@@ -685,11 +709,11 @@ through the same owner and revision checks as other tool images, never a path fr
 Render Claude PowerShell commands as PowerShell code, keeping output separate.
 
 ## Raw attachments and delivery gate (2026-09-12)
-Remote picks photos and files with the shared attachment menu and preview row.
+Remote picks photos, videos and files with the shared attachment menu and preview row.
 IME image commits and clipboard paste use the same draft import.
 Retain IME read grants
 until the draft copy finishes. Remote
-never offers video, extracts documents, converts images, or uploads when New Chat
+does not extract documents, transcode video, convert images or upload when New Chat
 opens. Private draft copies preserve the source bytes. Sending first uploads
 bounded 256 KiB chunks, confirms size and SHA-256 on the selected target, then
 submits only server-issued attachment identities. Filo resolves those identities
@@ -706,6 +730,72 @@ pass before any further Agora deployment. Partial feature builds are development
 checkpoints only. The Filo runtime assembly, actual encrypted upload/native-input
 round trip and owner-visible phone acceptance remain separate required evidence.
 
+
+## Codex Desktop presentation and controls
+
+Keep native item order and project commentary into the collapsed trace only when
+a final answer is marked within that assistant group. A streaming answer owns
+the shared generation dot even with the action row hidden. A trailing tool or
+thought relinquishes it. Inline image transfers share the same message and
+link key while the tail grows. Large tool previews fetch the exact revision
+when the shared detail sheet expands.
+
+Keep each native compaction item in the shared message list as a standalone
+Compact turn keyed by item ID. A single turn may compact more than once. Preserve
+its position across completion, history reload and pagination. A progress-only
+gateway can show a temporary marker until the native record arrives. On first
+appearance at the live tail, use the main chat attached-only bottom animation
+once. Opening, replay, completion and history prepends must not request it again.
+Use the shared read-only pill with trailing space, no menu or detail action, and keep
+the explicit compact action. Publish access and runtime together. While compacting,
+keep drafts editable and suspend ordinary Send without blocking a verified question
+or Stop. A native Send conflict may refresh the original selection, never replay input.
+Permission presets apply to a verified thread or to a specific new draft.
+Full access requires a separate confirmation. Single-use approval cards use
+the main shell interaction host without its persistent option. If a native command offers
+cancel but no decline, label the action Cancel turn and reply with explicit cancellation.
+Send the decision or Ask User response immediately. The chosen action fades to
+loading with disabled buttons before the shared card exits, even if the native request clears immediately.
+Permission selection applies optimistically and hides the sheet before removing it.
+On shared Codex CLI sessions, require both source and verified session
+`codexControls` grants before offering compact, permission or answers. Never
+infer approval authority from active input alone. CLI workspace downloads share
+the existing attachment cache and presentation. All sources offer session info.
+Claude Desktop archived rows use Unarchive and refresh the catalog grant after
+a confirmed receipt. Keep drafts on restore. All verified adapters may queue
+a single send behind settings on the original binding, turn and draft.
+Connected known active turns on all adapter sources can provide completion and interaction notifications while
+the Remote model is alive. Notification taps resolve only against the selected
+device and source. Only root sessions appear in the catalog, including during
+pagination and cache restoration. Show direct children in their parent's shared
+conversation tools row, honoring the main chat capsule display mode. Selecting
+a child opens its own session and Back returns to the immediate parent. Use
+parent-scoped agent metadata when present, with catalog links as a fallback.
+Keep the same family and selected sibling across parent and child navigation,
+including while a child's access grant loads. Reuse Chat's individual and grouped
+capsules, running count, status indicators and selection sheet. Observe family
+status only while visible, in batches of at most twelve. A child shows disabled
+Permissions because Codex rejects direct subagent permission updates. Never
+redirect that choice to the parent. While the initial session or model read is
+pending and no model name is known, show Loading in the composer.
+
+Open indexed workspace files on demand, including HTML via the system viewer.
+Render Filo's standalone VIS file marker at its original position in the isolated
+HTML sandbox. Reserve the Visualize header and 360dp canvas through loading and
+failure, and reuse the session's downloaded artifact on re-entry so the following
+message stays anchored. Use the main chat video poster and audio card with session-scoped
+downloaded files and player controls. Do not send
+client paths to the worker. Use matching media artifact slots for Markdown audio
+and video embeds and standalone media links in place, without duplicate file cards
+or image reads. A desktop cache video also requires a verified Filo slot.
+Show decoded byte progress, adding a percentage only when the total is known.
+Animate card height and color changes. Share ongoing transfers and reuse completed
+files across visits in private disposable storage, scoped to the connection,
+native session and attachment identity. Limit file storage to 512 MiB and 256 files,
+and image storage to 128 MiB and 64 images. Consume encrypted bodies to authenticated
+EOF and check sizes before publishing cache entries. Use the main chat compact pill insets
+and reserve its 32dp menu space in read-only mode. Preserve unknown
+directives and raw tool details. Display a standalone browser completion as its title.
 
 ## Usage presentation correction (2026-09-13)
 Retain the existing Usage bottom-sheet layout and ordering. Use a bold title, semibold

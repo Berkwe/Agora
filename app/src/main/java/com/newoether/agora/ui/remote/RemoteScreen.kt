@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import com.newoether.agora.remote.RemoteSession
+import com.newoether.agora.remote.notificationTarget
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -55,7 +56,9 @@ import com.newoether.agora.ui.chat.resolveDrawerConversationIndicator
 import com.newoether.agora.ui.components.InfoDialog
 import com.newoether.agora.ui.motion.MotionAwareCircularProgressIndicator
 import com.newoether.agora.ui.motion.MotionAwareLinearProgressIndicator
+import com.newoether.agora.ui.common.AgoraHaptics
 import com.newoether.agora.ui.common.LocalAgoraHaptics
+import com.newoether.agora.ui.common.NoOpAgoraHaptics
 import com.newoether.agora.ui.common.rememberAgoraHaptics
 import com.newoether.agora.ui.components.AgoraDropdownMenu
 import com.newoether.agora.ui.components.AgoraDropdownMenuItem
@@ -64,6 +67,7 @@ import com.newoether.agora.ui.components.AgoraDropdownMenuItem
 internal fun RemoteOverlay(
     visible: Boolean,
     hapticsActive: Boolean,
+    target: String? = null, consumeTarget: () -> Unit = {},
     settings: SettingsRepository,
     onDismiss: () -> Unit,
     onExitFinished: () -> Unit,
@@ -78,9 +82,20 @@ internal fun RemoteOverlay(
         RemoteViewModel(RemoteConnectionStore(File(context.noBackupFilesDir, "remote-connections.json")),
             com.newoether.agora.tool.ToolImageStore(context, imageDirectory, prepareForModel = false),
             com.newoether.agora.remote.RemoteImageCache(imageDirectory),
+            notifications = com.newoether.agora.remote.RemoteTurnNotifications(context),
             attachmentStore = com.newoether.agora.remote.RemoteAttachmentStore(context),
             modelCatalogStore = com.newoether.agora.remote.RemoteModelCatalogStore(
                 File(context.noBackupFilesDir, "remote-model-catalogs.json")))
+    }
+    LaunchedEffect(target, visible) {
+        if (target == null || !visible) return@LaunchedEffect
+        remote.state.collect { state ->
+            val selected = (listOfNotNull(state.session) + state.sessions).firstOrNull { state.notificationTarget(it.id) == target }
+            if (selected != null) {
+                if (state.session?.id != selected.id) remote.selectSession(selected)
+                consumeTarget()
+            }
+        }
     }
     val messageHandler by rememberUpdatedState(onMessage)
     LaunchedEffect(remote, visible) {
@@ -102,11 +117,22 @@ internal fun RemoteOverlay(
         onDispose { lifecycle.removeObserver(observer); remote.setVisible(false) }
     }
     SettingsOverlayHost(visible, onDismiss, onExitFinished = onExitFinished) {
-        val hapticsEnabled by settings.hapticsEnabled.collectAsState(initial = false)
-        CompositionLocalProvider(LocalAgoraHaptics provides rememberAgoraHaptics(hapticsEnabled && hapticsActive)) {
+        CompositionLocalProvider(
+            LocalAgoraHaptics provides rememberRemoteHaptics(settings, hapticsActive && visible),
+            com.newoether.agora.ui.common.LocalSnackbarMessage provides { onMessage(it, null, null) },
+        ) {
             RemoteScreen(remote, settings, visible, onDismiss, onMediaClick, onSnackbarOffsetChanged)
         }
     }
+}
+
+@Composable
+internal fun rememberRemoteHaptics(settings: SettingsRepository, presented: Boolean): AgoraHaptics {
+    val preference by settings.hapticsEnabled.collectAsState()
+    val enabled = preference && presented
+    val haptics = rememberAgoraHaptics(enabled)
+    // Changing the provided instance also disposes any active answer texture immediately.
+    return if (enabled) haptics else NoOpAgoraHaptics
 }
 
 @Composable
@@ -120,7 +146,7 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
         forward = false
         focus.clearFocus()
         when {
-            state.session != null -> vm.selectSession(null)
+            state.session != null -> vm.selectSession(state.session?.returnTo)
             state.deviceId != null -> vm.selectDevice(null)
             state.addingDevice -> vm.selectDevice(null)
             else -> onBack()
@@ -151,19 +177,21 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
                     ) { listState = rememberSettingsLazyListState() }
                 }
                 val visibleRows = remember { mutableStateMapOf<String, Boolean>() }
+                val roots = remember(displayed.sessions) { displayed.sessions.catalogRoots() }
                 // Remember the previous catalog size so a cold tab can sketch the same number of skeleton rows.
                 var lastSessionRowCount by remember(displayed.deviceId) { mutableStateOf(0) }
-                SideEffect { if (displayed.sessions.isNotEmpty()) lastSessionRowCount = displayed.sessions.size }
+                SideEffect { if (roots.isNotEmpty()) lastSessionRowCount = roots.size }
                 LaunchedEffect(current, active, displayed.deviceId, displayed.sessions) {
                     if (!current || !active) return@LaunchedEffect
-                    snapshotFlow { displayed.sessions.map { it.id }.filter { visibleRows[it] == true } }
+                    snapshotFlow { roots.map { it.id }.filter { visibleRows[it] == true } }
                         .collect { vm.observeSessions(page.first!!, it) }
                 }
                 LaunchedEffect(current, active, displayed.sessionCursor, displayed.loading, displayed.loadingMore, displayed.error) {
                     if (!current || !active || displayed.sessionCursor == null ||
                         displayed.loading || displayed.loadingMore || displayed.error) return@LaunchedEffect
                     snapshotFlow {
-                        listState.layoutInfo.visibleItemsInfo.any { it.key == "sessions" } && !listState.canScrollForward
+                        roots.isEmpty() ||
+                            listState.layoutInfo.visibleItemsInfo.any { it.key == "sessions" } && !listState.canScrollForward
                     }.collect { atBottom -> if (atBottom) vm.loadMore() }
                 }
                 // The pull indicator belongs to a user pull only; background polling keeps the bottom bar.
@@ -199,7 +227,8 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
                             enabled = current && active)
                     }
                     item(key = "sessions") {
-                        val frame = RemoteSessionListFrame(displayed.selectedAdapter.id, displayed.sessions, displayed.loading)
+                        val frame = RemoteSessionListFrame(displayed.selectedAdapter.id, roots,
+                            displayed.loading || (roots.isEmpty() && displayed.sessionCursor != null && !displayed.error))
                         // Source switches and loading/empty/list changes cross-fade; edits within one list do not.
                         AnimatedContent(frame, label = "remoteSessionList",
                             transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(200)) using null },
@@ -232,15 +261,16 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
                                 shown.sessions.forEach { session ->
                                     add {
                                         key(displayed.confirmationPath, session.id) {
-                                            var showMenu by remember { mutableStateOf(false) }
                                             var action by remember { mutableStateOf<String?>(null) }
                                             val actionsEnabled = current && active && !displayed.controlling
                                             val capabilities = displayed.capabilitiesFor(session)
-                                            val hasInfo = displayed.selectedAdapter.id == "codex-desktop"
-                                            LaunchedEffect(hasInfo, capabilities.rename, capabilities.archive) {
-                                                if (!hasInfo && !capabilities.rename && !capabilities.archive) showMenu = false
+                                            val archived = session.status == "archived"
+                                            var showMenu by remember(archived, capabilities.rename, capabilities.archive) {
+                                                mutableStateOf(false)
+                                            }
+                                            LaunchedEffect(archived, capabilities.rename, capabilities.archive) {
                                                 if ((action == "rename" && !capabilities.rename) ||
-                                                    (action == "archive" && !capabilities.archive)) action = null
+                                                    (action == "archive" && (archived || !capabilities.archive))) action = null
                                             }
                                             DisposableEffect(session.id) { onDispose { visibleRows.remove(session.id) } }
                                             SettingsItem(
@@ -258,12 +288,14 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
                                                 trailingContent = {
                                                     // Fixed-height action area: rows keep one height with or without a menu button.
                                                     Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                        RemoteSessionIndicator(resolveDrawerConversationIndicator(
+                                                        if (displayed.sessionStatuses[displayed.sessionKey(session.id)]?.requestId != null)
+                                                            Text("?", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                                                        else RemoteSessionIndicator(resolveDrawerConversationIndicator(
                                                             isGenerating = displayed.sessionStatuses[displayed.sessionKey(session.id)]?.status == "active",
                                                             isSelected = false,
                                                             hasUnreadGeneration = displayed.hasUnreadGeneration(session.id),
                                                         ))
-                                                        if (hasInfo || capabilities.rename || capabilities.archive) Box {
+                                                        Box {
                                                             IconButton(onClick = { showMenu = true }, enabled = current && active) {
                                                                 Icon(Icons.Rounded.MoreVert, stringResource(R.string.more))
                                                             }
@@ -272,7 +304,7 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
                                                                 tonalElevation = 16.dp,
                                                                 expanded = showMenu, onDismissRequest = { showMenu = false },
                                                             ) {
-                                                                if (hasInfo) AgoraDropdownMenuItem(
+                                                                AgoraDropdownMenuItem(
                                                                     text = { Text(stringResource(R.string.info)) },
                                                                     leadingIcon = { Icon(Icons.Rounded.Info, null) },
                                                                     onClick = { showMenu = false; action = "info" },
@@ -283,7 +315,15 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
                                                                     enabled = actionsEnabled,
                                                                     onClick = { showMenu = false; action = "rename" },
                                                                 )
-                                                                if (capabilities.archive) AgoraDropdownMenuItem(
+                                                                if (capabilities.archive && archived && displayed.selectedAdapter.id == "claude-desktop") {
+                                                                    AgoraDropdownMenuItem(
+                                                                        text = { Text(stringResource(R.string.remote_unarchive)) },
+                                                                        leadingIcon = { Icon(Icons.Rounded.Unarchive, null) },
+                                                                        enabled = actionsEnabled,
+                                                                        onClick = { showMenu = false; vm.archiveSession(session.id, restore = true) },
+                                                                    )
+                                                                }
+                                                                if (capabilities.archive && !archived) AgoraDropdownMenuItem(
                                                                     text = { Text(stringResource(R.string.remote_archive), color = MaterialTheme.colorScheme.error) },
                                                                     leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
                                                                     enabled = actionsEnabled,
@@ -304,7 +344,7 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
                                             if (action == "archive") ChatDeleteConfirmDialog(
                                                 phase = ChatDeleteDialogPhase.CONFIRM,
                                                 title = stringResource(R.string.remote_archive_title),
-                                                message = stringResource(R.string.remote_archive_message),
+                                                message = stringResource(R.string.remote_archive_message, remoteSourceName(displayed.selectedAdapter)),
                                                 confirmLabel = stringResource(R.string.remote_archive),
                                                 onConfirm = { vm.archiveSession(session.id); action = null },
                                                 onDismiss = { action = null },

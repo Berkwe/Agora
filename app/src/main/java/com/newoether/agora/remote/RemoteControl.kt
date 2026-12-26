@@ -39,12 +39,22 @@ internal class RemoteControl(
         }
     }
 
+    fun compact(refresh: () -> Unit) {
+        val snapshot = mutableState.value
+        val session = snapshot.session ?: return
+        if (!snapshot.supportsCodexControls || !snapshot.verifiedSessionAccess) return
+        if (!snapshot.canCompact) return
+        run(snapshot) {
+            it.desktopControl(session.id, null)
+            if (mutableState.value.accessOwner == snapshot.accessOwner) refresh()
+        }
+    }
+
     fun answer(owner: String, reply: RemoteQuestionReply) {
         val state = mutableState.value
         val session = state.session ?: return
         val runtime = state.runtime ?: return
-        if (owner != state.accessOwner || !state.verifiedSessionAccess || !state.canSend ||
-            !runtime.isRunning || runtime.activeTurnId != reply.turnId ||
+        if (owner != state.accessOwner || !state.canReplyToPrompt || runtime.activeTurnId != reply.turnId ||
             runtime.question?.id != reply.requestId) return
         run(snapshot = state) { it.answer(session.id, reply) }
     }

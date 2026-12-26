@@ -388,7 +388,8 @@ internal fun MessageItem(
                         ContextCompactPill(
                             presentation = compactPresentation,
                             actionsEnabled = compactActionsEnabled && !compactInProgress,
-                            onClick = { showCompactDetail = true },
+                            showMenu = !readOnlyActions,
+                            onClick = if (readOnlyActions) null else ({ showCompactDetail = true }),
                             onRecompact = { onRecompact(message.id) },
                             onDelete = onShowDelete,
                         )
@@ -425,7 +426,7 @@ internal fun MessageItem(
                         onLayoutMutationStarted = onLayoutMutationStarted,
                         onLayoutMutationSettled = onLayoutMutationSettled,
                     )
-                } else MarkdownMediaGalleryHost {
+                } else MarkdownMediaGalleryHost(displayMessage.remoteFiles) {
                     // One viewer pages through every picture and video of this answer.
                     AssistantMessageContent(
                         message = displayMessage,
@@ -541,6 +542,7 @@ internal fun MessageItem(
 @Composable
 internal fun ContextCompactPill(
     presentation: ContextCompactPillPresentation,
+    showMenu: Boolean = true,
     actionsEnabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     onRecompact: () -> Unit = {},
@@ -549,6 +551,7 @@ internal fun ContextCompactPill(
     var actionsExpanded by remember { mutableStateOf(false) }
     val motionPolicy = LocalAgoraMotionPolicy.current
     val pillShape = RoundedCornerShape(100.dp)
+    val sideSlot = 32.dp
     val presentationTransition = updateTransition(
         targetState = presentation,
         label = "compactPillPresentation",
@@ -607,7 +610,7 @@ internal fun ContextCompactPill(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Box(
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(sideSlot),
                 contentAlignment = Alignment.Center,
             ) {
                 presentationTransition.Crossfade(
@@ -669,10 +672,10 @@ internal fun ContextCompactPill(
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
-            Box {
+            if (showMenu) Box {
                 IconButton(
                     onClick = { actionsExpanded = true },
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(sideSlot),
                 ) {
                     Icon(
                         imageVector = androidx.compose.material.icons.Icons.Rounded.MoreVert,
@@ -725,6 +728,9 @@ internal fun ContextCompactPill(
                         },
                     )
                 }
+            } else {
+                // Keep the same label alignment without exposing an inactive menu.
+                Spacer(Modifier.width(sideSlot))
             }
         }
     }

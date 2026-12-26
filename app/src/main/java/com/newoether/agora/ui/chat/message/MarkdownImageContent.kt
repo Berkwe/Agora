@@ -210,11 +210,16 @@ internal fun MarkdownImageThumbnail(
 @Composable
 internal fun ScrollableDisplayLatexImage(model: MarkdownComponentModel) {
     val link = markdownImageLink(model.content, model.node, LocalReferenceLinkHandler.current)
+    LocalRemoteInlineFiles.current[link]?.let {
+        RemoteFileCards(listOf(it))
+        return
+    }
     val alt = remember(model.content, model.node) { markdownImageAltText(model.content, model.node) }
     markdownVideoLink(link ?: "").let { video ->
         if (video != null) {
             MarkdownVideoCard(
                 link = video,
+                owner = answerVideoOwner(),
                 modifier = Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(16f / 9f),
             )
             return
@@ -267,9 +272,13 @@ internal fun ScrollableDisplayLatexImage(model: MarkdownComponentModel) {
 @Composable
 internal fun ChatMarkdownInlineImage(model: MarkdownComponentModel) {
     // Inline image components receive the resolved destination as their content.
+    LocalRemoteInlineFiles.current[model.content]?.let {
+        RemoteFileCards(listOf(it))
+        return
+    }
     markdownVideoLink(model.content).let { video ->
         if (video != null) {
-            MarkdownVideoCard(link = video, modifier = Modifier.size(width = 160.dp, height = 90.dp))
+            MarkdownVideoCard(link = video, modifier = Modifier.size(width = 160.dp, height = 90.dp), owner = answerVideoOwner())
             return
         }
     }
@@ -396,3 +405,7 @@ internal fun markdownImageLink(content: String, node: ASTNode, references: Refer
         ?: return null
     return references?.find(label)?.takeIf { it.isNotEmpty() }
 }
+
+@Composable
+private fun answerVideoOwner(): String? = if (LocalMarkdownImageDocument.current == "answer")
+    (LocalImageTransformer.current as? LatexImageTransformer)?.imageOwnerId else null

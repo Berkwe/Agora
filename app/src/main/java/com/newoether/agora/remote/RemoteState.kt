@@ -38,6 +38,7 @@ internal data class RemoteState(
     val runtime: RemoteRuntime? = null, val lastKnownModel: String? = null,
     val models: List<RemoteModel> = emptyList(),
     val controlling: Boolean = false, val composerFocusOwner: String? = null,
+    val draftPermission: Pair<String, String>? = null,
     val draftSessionId: String? = null, val draftSettings: RemoteSettings = RemoteSettings(),
     val modelsLoading: Boolean = false,
     val sessionOwners: Map<String, String> = emptyMap(),
@@ -93,6 +94,18 @@ internal data class RemoteState(
         it.nativeScopeId.isNotBlank() && it.nativeScopeId == selectedAdapter.nativeScopeId &&
             it.canonicalSessionRef.isNotBlank() && it.binding.isNotBlank()
     } == true
+    fun withPageAccess(access: RemoteSessionAccess?): RemoteState {
+        if (access == null) return this
+        val selected = requireNotNull(session)
+        require(!selectedAdapter.legacy && access.nativeScopeId.isNotBlank() &&
+            access.nativeScopeId == selectedAdapter.nativeScopeId &&
+            access.canonicalSessionRef.isNotBlank() && access.binding.isNotBlank())
+        selected.access?.let { old ->
+            require(old.nativeScopeId == access.nativeScopeId &&
+                old.canonicalSessionRef == access.canonicalSessionRef) { "Native session identity changed" }
+        }
+        return if (selected.access == access) this else copy(session = selected.copy(access = access))
+    }
     fun hasUnreadGeneration(sessionId: String): Boolean {
         val status = sessionStatuses[sessionKey(sessionId)] ?: return false
         val completed = status.completedTurnId ?: return false
@@ -120,6 +133,12 @@ internal data class RemoteState(
         if (selectedAdapter.legacy) it else "${owner}/@settings/$it"
     }
     private val settingsProjection: RemoteSettings? get() = if (isDraft) null else optimisticSettings[settingsKey]
+    val selectedPermission: String? get() = if (isDraft) draftPermission?.takeIf { it.first == owner }?.second
+        else settingsProjection?.permission ?: runtime?.pendingPermission ?: runtime?.permission
+    val supportsCodexControls: Boolean get() = selectedAdapter.id == "codex-desktop" ||
+        (selectedAdapter.id == "codex-cli" && verifiedSessionAccess && capabilities.live && capabilities.codexControls)
+    val canQueueBehindSettings: Boolean get() = !selectedAdapter.legacy &&
+        verifiedSessionAccess && settingsProjection != null
     val settingsPending: Boolean get() = settingsProjection != null ||
         optimisticSettings.keys.any { it != settingsKey && it.startsWith("${owner.orEmpty()}/@settings/") }
     val selectedEffort: String? get() = if (isDraft) draftSettings.effort ?: settingsModel?.defaultReasoningEffort
@@ -143,13 +162,27 @@ internal data class RemoteState(
                 capabilities.settings == listOf("effort") && runtime?.status == "unknown") &&
         !controlling && !controlPending && !isStopping && attempts[owner]?.delivery !in
             setOf(RemoteDelivery.SUBMITTING, RemoteDelivery.ACCEPTED, RemoteDelivery.UNKNOWN)
-    val canChooseModel: Boolean get() = capabilities.models && "model" in capabilities.settings && canControlSettings && !settingsPending
+    val canChooseModel: Boolean get() = capabilities.models && "model" in capabilities.settings &&
+        canControlSettings && (!settingsPending || canQueueBehindSettings)
+    // Codex multi-agent v2 rejects direct thread/settings/update for child threads.
+    val canEditPermission: Boolean get() = supportsCodexControls &&
+        session?.parentId.isNullOrBlank() && session?.returnTo == null && verifiedSessionAccess && canControlSettings
     val canEditSettings: Boolean get() = canControlSettings && (settingsModel != null || effortChoices.isNotEmpty())
     val historyBounded: Boolean get() = !selectedAdapter.legacy && capabilities.historyMode == "bounded"
     val canRead: Boolean get() = selectedAdapter.capabilities.history
     val canCreate: Boolean get() = selectedAdapter.origin != "cli" && selectedAdapter.capabilities.create
-    val canSend: Boolean get() = if (isDraft) canCreate else if (runtime?.isRunning == true)
-        capabilities.activeSend == "native-steer" else capabilities.idleSend
+    val canAnswer: Boolean get() = verifiedSessionAccess && runtime?.isRunning == true &&
+        capabilities.activeSend == "native-steer"
+    val canReplyToPrompt: Boolean get() = supportsCodexControls && canAnswer
+    val canCompact: Boolean get() = supportsCodexControls && !isDraft && runtime?.isRunning != true && capabilities.idleSend && canSend
+    val canSend: Boolean get() = when {
+        isDraft -> canCreate
+        // A compact turn can advertise native-steer right up to the next binding.
+        // Keep the editable draft local until Desktop publishes the next usable grant.
+        supportsCodexControls && (runtime?.compacting == true || loading && runtime == null) -> false
+        runtime?.isRunning == true -> canAnswer
+        else -> capabilities.idleSend
+    }
     val canStop: Boolean get() = capabilities.stop && runtime?.activeTurnId != null
     fun settingsForModel(model: RemoteModel) = RemoteSettings(model.id,
         selectedEffort?.takeIf { it in model.reasoningEfforts.orEmpty() } ?: model.defaultReasoningEffort,

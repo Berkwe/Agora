@@ -91,6 +91,7 @@ import kotlin.math.sin
 
 /** Where an inline Markdown audio track is played from. */
 internal sealed interface MarkdownAudioSource {
+    data class Attachment(val file: RemoteMediaFile) : MarkdownAudioSource
     data class Remote(val url: String) : MarkdownAudioSource
     data class Local(val file: LocalFileTarget) : MarkdownAudioSource
     /** A file on a Conch device or Local Sandbox rootfs; copied into app cache before playback. */
@@ -144,10 +145,11 @@ internal fun MarkdownAudioCard(
     link: String,
     title: String? = null,
     modifier: Modifier = Modifier,
+    attachment: RemoteMediaFile? = null,
 ) {
     // The card is a control, not message text: a long press opens its actions instead of starting a
     // text selection on the title, and the actions sheet window stays out of the SelectionContainer.
-    DisableSelection { MarkdownAudioCardContent(link, title, modifier) }
+    DisableSelection { MarkdownAudioCardContent(link, title, modifier, attachment) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -156,23 +158,28 @@ private fun MarkdownAudioCardContent(
     link: String,
     title: String?,
     modifier: Modifier,
+    attachment: RemoteMediaFile?,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val notify = LocalSnackbarMessage.current
     val media = LocalShellMarkdownMedia.current
-    val controller = media?.audioPlayer
+    val controller = if (attachment != null) LocalRemotePlayback.current?.audio else media?.audioPlayer
     val haptics = LocalAgoraHaptics.current
     val motionPolicy = LocalAgoraMotionPolicy.current
     val scope = rememberCoroutineScope()
-    val track = remember(link, title) { buildMarkdownAudioTrack(link, title) }
+    val track = remember(link, title, attachment) {
+        if (attachment == null) buildMarkdownAudioTrack(link, title)
+        else MarkdownAudioTrack(link, link, attachment.name, attachment.name.substringAfterLast('.').uppercase(),
+            MarkdownAudioSource.Attachment(attachment))
+    }
     val playbackState = if (controller != null) controller.state.collectAsState().value else null
     val activePlayback = playbackState?.takeIf { track != null && it.track?.key == track.key }
     val isActive = activePlayback != null
     val download = if (track?.source is MarkdownAudioSource.Conch && media != null) {
         media.audio.peek(link)
     } else null
-    val downloading = download as? MarkdownVideoDownload.Downloading
+    val downloading = attachment?.progress ?: (download as? MarkdownVideoDownload.Downloading)
     val readyFile = (download as? MarkdownVideoDownload.Ready)?.file
     var cardActionsUrl by remember(link) { mutableStateOf<String?>(null) }
     var pendingActions by remember(link) { mutableStateOf(false) }
@@ -196,6 +203,14 @@ private fun MarkdownAudioCardContent(
     fun openActionsMenu() {
         val currentTrack = track ?: return notify(resources.getString(R.string.markdown_link_file_unavailable))
         when (val source = currentTrack.source) {
+            is MarkdownAudioSource.Attachment -> scope.launch {
+                try {
+                    val file = source.file.fetch()
+                    haptics.longPress()
+                    cardActionsUrl = Uri.fromFile(file).toString()
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { notify(resources.getString(R.string.markdown_link_file_unavailable)) }
+            }
             is MarkdownAudioSource.Remote -> {
                 haptics.longPress()
                 cardActionsUrl = source.url
@@ -254,7 +269,7 @@ private fun MarkdownAudioCardContent(
     }
 
     val subtitleMode = when {
-        downloading != null && downloading.total > 0 -> AudioSubtitleMode.DOWNLOADING
+        downloading != null && (attachment != null || downloading.total > 0) -> AudioSubtitleMode.DOWNLOADING
         isActive && durationMs > 0L -> AudioSubtitleMode.TIMECODE
         activePlayback?.isDownloading == true -> AudioSubtitleMode.LOADING
         track != null && track.extensionBadge.isNotEmpty() -> AudioSubtitleMode.BADGE
@@ -364,7 +379,8 @@ private fun MarkdownAudioCardContent(
                     label = "audioCardSubtitle",
                 ) { mode ->
                     val modeText = when (mode) {
-                        AudioSubtitleMode.DOWNLOADING -> downloading?.takeIf { it.total > 0 }
+                        AudioSubtitleMode.DOWNLOADING -> if (attachment != null && downloading != null)
+                            downloadLabel(downloading) else downloading?.takeIf { it.total > 0 }
                             ?.let {
                                 stringResource(
                                     R.string.markdown_audio_downloading,

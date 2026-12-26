@@ -13,10 +13,15 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import com.newoether.agora.R
 import com.newoether.agora.data.repository.SettingsRepository
 import com.newoether.agora.model.ChatMessage
+import com.newoether.agora.model.MessageSegment
+import com.newoether.agora.model.MessageStatus
 import com.newoether.agora.model.Participant
 import com.newoether.agora.model.ThinkingSegmentDisplayModes
 import com.newoether.agora.model.ToolCallDisplayModes
 import com.newoether.agora.remote.*
+import com.newoether.agora.ui.common.AgoraHaptics
+import com.newoether.agora.ui.common.LocalAgoraHaptics
+import com.newoether.agora.ui.common.NoOpAgoraHaptics
 import com.newoether.agora.viewmodel.AnimatedScrollRequest
 import io.mockk.every
 import io.mockk.mockk
@@ -24,6 +29,7 @@ import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -48,8 +54,12 @@ class RemoteConversationPresentationTest {
     private val settings = mockk<SettingsRepository>(relaxed = true)
     private fun text(id: Int) = RuntimeEnvironment.getApplication().getString(id)
 
-    private fun show() {
-        every { vm.state } answers { vmState.apply { value = state } }
+    private val capsuleMode = MutableStateFlow("grouped")
+    private val feedback = mockk<AgoraHaptics>(relaxed = true)
+
+    private fun show(withNavigation: Boolean = false) {
+        vmState.value = state
+        every { vm.state } answers { vmState.apply { if (!withNavigation) value = state } }
         every { vm.animatedScrollRequest } returns MutableStateFlow<AnimatedScrollRequest?>(null)
         every { settings.blurEffectsEnabled } returns MutableStateFlow(false)
         every { settings.amoledEnabled } returns MutableStateFlow(false)
@@ -60,10 +70,50 @@ class RemoteConversationPresentationTest {
         every { settings.toolCallDisplayMode } returns MutableStateFlow(ToolCallDisplayModes.DEFAULT)
         every { settings.thinkingSegmentDisplayMode } returns MutableStateFlow(ThinkingSegmentDisplayModes.DEFAULT)
         every { settings.autoExpandActiveGroup } returns MutableStateFlow(true)
+        every { settings.subagentCapsuleDisplayMode } returns capsuleMode
         compose.setContent {
             MaterialTheme {
-                RemoteConversation(state, vm, settings, true, {}, { _, _ -> })
+                androidx.compose.runtime.CompositionLocalProvider(LocalAgoraHaptics provides feedback) {
+                    if (withNavigation) RemoteScreen(vm, settings, true, {}, { _, _ -> })
+                    else RemoteConversation(state, vm, settings, true, {}, { _, _ -> })
+                }
             }
+        }
+    }
+
+    @Test fun feedbackRequiresBothTheLiveSettingAndRemotePresentation() {
+        val enabled = MutableStateFlow(false)
+        every { settings.hapticsEnabled } returns enabled
+        var presented by mutableStateOf(true)
+        var current: AgoraHaptics? = null
+        compose.setContent { current = rememberRemoteHaptics(settings, presented) }
+        compose.runOnIdle { assertTrue(current === NoOpAgoraHaptics); enabled.value = true }
+        compose.runOnIdle { assertTrue(current !== NoOpAgoraHaptics); presented = false }
+        compose.runOnIdle { assertTrue(current === NoOpAgoraHaptics); presented = true }
+        compose.runOnIdle { assertTrue(current !== NoOpAgoraHaptics); enabled.value = false }
+        compose.runOnIdle { assertTrue(current === NoOpAgoraHaptics) }
+    }
+
+    @Test fun onlyHydratedAnswerFromTheCurrentLiveTurnRequestsTexture() {
+        val answer = ChatMessage(id = "row", runId = "turn", participant = Participant.MODEL,
+            text = "Answer", status = MessageStatus.SENDING)
+        val runtime = RemoteRuntime("active", activeTurnId = "turn")
+        val group = RemoteMessageGroup(answer.copy(text = ""), emptyList())
+        val live = state.copy(session = RemoteSession("parent", "Root", "", 0), draftSessionId = null,
+            runtime = runtime, hydrationEnabled = true, messageGroups = listOf(group))
+        assertTrue(live.isAnsweringForHaptics(answer))
+        assertFalse(live.isAnsweringForHaptics(null))
+        assertFalse(live.isAnsweringForHaptics(group.stub))
+        assertFalse(live.isAnsweringForHaptics(answer.copy(runId = "old")))
+        assertFalse(live.isAnsweringForHaptics(answer.copy(id = "old")))
+        assertFalse(live.isAnsweringForHaptics(answer.copy(status = MessageStatus.SUCCESS)))
+        assertFalse(live.copy(hydrationEnabled = false).isAnsweringForHaptics(answer))
+        assertFalse(live.copy(runtime = runtime.copy(status = "idle")).isAnsweringForHaptics(answer))
+        assertFalse(live.copy(runtime = runtime.copy(compacting = true)).isAnsweringForHaptics(answer))
+        assertFalse(live.copy(runtime = runtime.copy(question = RemoteQuestion("req", "turn", emptyList())))
+            .isAnsweringForHaptics(answer))
+        for (phase in listOf("tool", "thought")) {
+            assertFalse(live.isAnsweringForHaptics(answer.copy(segments = listOf(MessageSegment(phase, "active")))))
         }
     }
 
@@ -175,6 +225,89 @@ class RemoteConversationPresentationTest {
         verify(exactly = 0) { vm.setModel(any()) }
     }
 
+    private fun openDesktop() {
+        val desktop = RemoteAdapter("codex-desktop", "codex", "desktop", "connected",
+            nativeScopeId = "scope", capabilities = RemoteCapabilities.legacy)
+        state = state.copy(devices = state.devices.map { it.copy(multiAdapter = true, adapters = listOf(desktop)) },
+            adapterSelections = mapOf("device" to desktop.id), session = RemoteSession("parent", "Root", "", 0),
+            loading = true, draftSessionId = null)
+    }
+
+    @Test fun modelLoadsBeforeTheFirstSessionGrantInsteadOfFlashingUnavailable() {
+        openDesktop()
+        show()
+        compose.onNodeWithText(text(R.string.loading_label)).assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.remote_model_unavailable)).assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(loading = false) }
+        compose.onNodeWithText(text(R.string.loading_label)).assertIsNotEnabled()
+        compose.runOnIdle {
+            state = state.copy(loading = false, runtime = RemoteRuntime("idle", model = "actual-model"),
+                session = state.session!!.copy(access = RemoteSessionAccess("scope", "root", "a", RemoteCapabilities.legacy)))
+        }
+        compose.onNodeWithText(com.newoether.agora.data.inferModelAlias("actual-model")).assertExists()
+    }
+
+    @Test fun subagentCapsuleLeavesWithItsConversationWhenReturningToCatalog() {
+        val parent = RemoteSession("parent", "Root", "", 0, agents = listOf(
+            RemoteChildAgent("one", "Poincare"), RemoteChildAgent("two", "Socrates")))
+        state = state.copy(session = parent, draftSessionId = null, sessions = listOf(parent),
+            runtime = RemoteRuntime("idle"), hydrationEnabled = true)
+        show(withNavigation = true)
+        val tag = "subagents-capsule:" + state.sessionKey(parent.id)
+        val capsule = compose.onNodeWithTag(tag, useUnmergedTree = true)
+        val identity = capsule.assertIsDisplayed().fetchSemanticsNode().id
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { vmState.value = state.copy(session = null, runtime = null, hydrationEnabled = false) }
+        compose.mainClock.advanceTimeBy(48)
+        assertEquals(identity, capsule.fetchSemanticsNode().id)
+        compose.mainClock.advanceTimeBy(1000)
+        capsule.assertDoesNotExist()
+        compose.onNodeWithText("Root").assertIsDisplayed()
+    }
+
+    @Test fun childKeepsSiblingSelectionProgressAndLiveDisplayPreference() {
+        openDesktop()
+        val root = state.session!!.copy(access = RemoteSessionAccess("scope", "root", "a", RemoteCapabilities.legacy),
+            agents = listOf(RemoteChildAgent("one", "Poincare"), RemoteChildAgent("two", "Socrates")))
+        val key = state.sessionKey("one")
+        state = state.copy(session = root, loading = false, runtime = RemoteRuntime("idle"),
+            sessionStatuses = mapOf(key to RemoteSessionStatus("one", "active", "turn")))
+        show()
+        val group = compose.onNodeWithTag("subagents-capsule:" + state.sessionKey("parent"))
+        val identity = group.fetchSemanticsNode().id
+        group.assertIsNotSelected()
+        compose.onNodeWithText("1 Running").assertExists()
+        val progress = SemanticsMatcher.expectValue(
+            SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate)
+        compose.onNodeWithTag("subagent-status:group:" + state.sessionKey("parent"), useUnmergedTree = true)
+            .assert(hasAnyDescendant(progress))
+        group.performClick()
+        compose.onNodeWithTag("subagents-sheet-agent:$key").performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        val child = state.agentRows().first()
+        verify { vm.selectSession(child) }
+        compose.runOnIdle { state = state.copy(session = child, loading = true, runtime = null) }
+        assertEquals(identity, group.assertIsSelected().fetchSemanticsNode().id)
+        compose.runOnIdle {
+            state = state.copy(session = child.copy(access = RemoteSessionAccess("scope", "child", "b", RemoteCapabilities.legacy)),
+                loading = false, runtime = RemoteRuntime("active", "turn", permission = "ask"))
+        }
+        assertEquals(identity, group.assertIsSelected().fetchSemanticsNode().id)
+        group.performClick()
+        compose.onNodeWithTag("subagents-sheet-agent:$key").assertIsSelected()
+        compose.onNodeWithTag("subagents-sheet-agent:" + state.sessionKey("two")).assertIsNotSelected().performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        val sibling = state.agentRows().last()
+        assertEquals(root, sibling.returnTo)
+        verify { vm.selectSession(sibling) }
+        compose.runOnIdle { capsuleMode.value = "individual" }
+        compose.onNode(hasText("Poincare") and isSelected()).assertExists()
+        compose.onNodeWithTag("subagent-status:$key", useUnmergedTree = true).assert(hasAnyDescendant(progress))
+        compose.onNodeWithText("Socrates").assertIsNotSelected()
+        compose.onNodeWithContentDescription(text(R.string.tools)).performClick()
+        compose.onNodeWithText(text(R.string.remote_permission)).assertIsNotEnabled()
+    }
+
     @Test fun loadingAndUnavailableModelTriggersCannotOpenAMenuOrRefresh() {
         state = state.copy(modelsLoading = true)
         show()
@@ -222,6 +355,7 @@ class RemoteConversationPresentationTest {
                 .performSemanticsAction(SemanticsActions.Dismiss) { it() }
         }
         verify(exactly = 2) { vm.setThinkingLevel("max") }
+        verify(exactly = 2) { feedback.selection() }
     }
 
     @Test fun cliNativeNameAndEffortChoicesSurviveTheSessionCapabilityFence() {
@@ -242,6 +376,7 @@ class RemoteConversationPresentationTest {
         compose.onNodeWithText("GPT 6.1 Sol").assertIsDisplayed().performClick()
         compose.onAllNodesWithText("GPT 6.1 Sol").onLast().assertIsEnabled().performClick()
         verify(exactly = 1) { vm.setModel("gpt-6.1-sol") }
+        verify(exactly = 1) { feedback.selection() }
         compose.onNodeWithContentDescription(text(R.string.tools)).performClick()
         compose.onNodeWithText(text(R.string.thinking)).assertIsEnabled().performClick()
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
@@ -267,6 +402,39 @@ class RemoteConversationPresentationTest {
         compose.onNodeWithText("GPT 6.1 Sol").assertIsDisplayed().performClick()
         compose.onAllNodesWithText("GPT 6.1 Sol").onLast().assertIsEnabled().performClick()
         verify(exactly = 1) { vm.setModel("gpt-6.1-sol") }
+    }
+
+    @Test fun nativeApprovalWithOnlyCancelShowsExplicitOneTimeActions() {
+        val caps = RemoteCapabilities.legacy
+        val source = RemoteAdapter("codex-desktop", "codex", "desktop", "connected",
+            nativeScopeId = "scope", capabilities = caps)
+        val request = com.newoether.agora.remote.RemoteQuestion("req", "turn",
+            listOf(com.newoether.agora.remote.RemoteQuestion.Item("decision", "commandExecution",
+                """{"command":"Write-Output fixture","itemId":"action"}""")), "commandExecution", true)
+        state = state.copy(
+            devices = state.devices.map { it.copy(multiAdapter = true, adapters = listOf(source)) },
+            adapterSelections = mapOf("device" to source.id),
+            session = RemoteSession("native", "", "", 0,
+                access = RemoteSessionAccess("scope", "canonical", "binding", caps)),
+            draftSessionId = null, runtime = RemoteRuntime("active", activeTurnId = "turn", question = request),
+        )
+        show()
+        compose.onNodeWithText(text(R.string.shell_confirm_allow)).assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText(text(R.string.remote_cancel_turn)).assertIsDisplayed().performClick()
+        verify(exactly = 1) { vm.answer(requireNotNull(state.accessOwner), request.reply(mapOf(1L to listOf("cancel-turn")))) }
+        compose.runOnIdle { state = state.copy(controlling = true) }
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(256)
+        compose.onNodeWithText(text(R.string.remote_cancel_turn), useUnmergedTree = true).onParent().assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.shell_confirm_allow), useUnmergedTree = true).onParent().assertIsNotEnabled()
+        compose.runOnIdle { state = state.copy(controlling = false, runtime = RemoteRuntime("idle")) }
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(64)
+        compose.onNodeWithText(text(R.string.remote_cancel_turn), useUnmergedTree = true).assertExists()
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText(text(R.string.remote_cancel_turn), useUnmergedTree = true).assertDoesNotExist()
+        compose.mainClock.autoAdvance = true
     }
 
     @Test fun bothCodexSourcesKeepEffortAndTierControlsAvailableWhileActive() {
@@ -300,6 +468,7 @@ class RemoteConversationPresentationTest {
                 .performSemanticsAction(SemanticsActions.Dismiss) { it() }
         }
         verify(exactly = 2) { vm.setServiceTier("fast") }
+        verify(exactly = 2) { feedback.selection() }
     }
 
     @Test fun bothClaudeSourcesHideServiceTierAndAllowEffortWhileActive() {
@@ -386,6 +555,60 @@ class RemoteConversationPresentationTest {
         compose.onNode(hasSetTextAction()).assertTextContains("Unsent draft continued").performTextReplacement("Unsent draft continued more")
         compose.waitForIdle()
         verify { vm.editDraft("device/draft", "Unsent draft continued more") }
+    }
+
+    @Test fun parentPullStillPagesAfterVisitingAChildOnTheSameList() {
+        val parent = RemoteSession("parent", "Root", "", 0)
+        val child = RemoteSession("child", "Child", "", 0, parentId = parent.id, returnTo = parent)
+        val rows = (1..15).map {
+            val message = ChatMessage(id = "row-$it", text = "History $it", participant = Participant.USER)
+            every { vm.observeMessage(any(), message.id) } returns flowOf(message)
+            every { vm.cachedMessage(any(), message.id) } returns message
+            RemoteMessageGroup(message, emptyList())
+        }
+        state = state.copy(session = parent, draftSessionId = null, hydrationEnabled = true,
+            runtime = RemoteRuntime("idle"), messageGroups = rows, historyCursor = "older")
+        val openings = mutableListOf<String?>()
+        every { feedback.confirm() } answers { openings.add(state.session?.id); Unit }
+        fun settle() {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(1000)
+            compose.waitForIdle()
+        }
+        show()
+        settle()
+        compose.runOnIdle { state = state.copy(session = child, messageGroups = rows.takeLast(1), historyCursor = null) }
+        settle()
+        compose.runOnIdle { state = state.copy(session = parent, messageGroups = rows, historyCursor = "older") }
+        settle()
+        val list = compose.onNode(hasScrollToIndexAction())
+        assertEquals(listOf("parent", "child", "parent"), openings)
+        list.performScrollToIndex(0)
+        compose.waitForIdle()
+        verify(exactly = 0) { vm.loadMore() }
+        list.performTouchInput {
+            down(center)
+            moveBy(androidx.compose.ui.geometry.Offset(0f, 100f))
+            moveBy(androidx.compose.ui.geometry.Offset(0f, 50f))
+        }
+        compose.waitForIdle()
+        verify(exactly = 1) { vm.loadMore() }
+        val anchor = compose.onNodeWithText("History 1", useUnmergedTree = true)
+        val top = anchor.assertIsDisplayed().getUnclippedBoundsInRoot().top
+        val earlier = ChatMessage(id = "earlier", text = "Earlier page", participant = Participant.USER)
+        every { vm.observeMessage(any(), earlier.id) } returns flowOf(earlier)
+        every { vm.cachedMessage(any(), earlier.id) } returns earlier
+        compose.runOnIdle {
+            state = state.copy(messageGroups = listOf(RemoteMessageGroup(earlier, emptyList())) + rows,
+                historyCursor = "oldest")
+        }
+        settle()
+        assertEquals(top, anchor.getUnclippedBoundsInRoot().top)
+        verify(exactly = 1) { vm.loadMore() }
+        verify(exactly = 3) { feedback.confirm() }
+        list.performTouchInput { up() }
+        list.performScrollToIndex(0)
+        compose.onNodeWithText("Earlier page", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test fun plusCrossfadesTheOriginalHistoryIntoOneNewDraftWithoutReplacingTheComposer() {

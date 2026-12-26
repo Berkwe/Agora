@@ -5,6 +5,31 @@ under AgoraDesktop development in crdt-sync.md, e2e-transport.md and
 sync-implementation-plan.md. The repository-local contract here owns Android
 integration. External agent sessions remain separate.
 
+## Media in model replies
+
+Keep the original Markdown and its chat commitment unchanged. A loaded image
+or video card can request a private display copy for a shared model message.
+The optional `agora-peer/1+media` phase runs after chat and library receipts.
+Fall back to `agora-peer/1` with older peers. Pairing stays unchanged.
+
+Validate the active grant, full root, message and current rendered reference.
+A desktop may request a user video from the original Android sender using
+kind 3, the zero-based attachment index and the literal slot link `user-video`.
+Require an active full grant and a locally sent user message. Only an exact
+composer sandbox attachment with matching original URI, name, size and
+canonical path under the attachment directory qualifies. The display copy
+does not change the historical placeholder or provider input.
+
+Use a local display snapshot or an admitted app-owned video. Never open a
+path, URL or device on the peer's instruction. A drive path is a display
+identity on Android. It confers no file access. The sender may lack a
+snapshot until its owner opens the reply. A video poster has a separate
+identity from the original, which is fetched on playback.
+
+Reuse the local receipt across openings. Recent attachments are lookup
+hints scoped to a root. Verify bytes before reuse. Never scan conversation
+history to find missing media. See the desktop sync prototype for framing.
+
 ## Library integration
 
 The shared L1 design and logical cases live in the sibling checkout under
@@ -128,11 +153,22 @@ Room schema 59 separates the backup clock from the shared family revision for
 private draft saves. The sender can substitute a local per-Run token for the
 revision stamp only after validating a complete projection. Mutating a Run,
 message, stored detail or identity invalidates its token transactionally.
-Only a matching sent ACK permits skipping that body. Recheck graph headers,
-plans and grants. Re-read media, snapshot-bearing Runs and external tool
-dependencies. A fresh WANT can still request the original hash. Lost tokens,
-missing receipts and races fall back to ordinary projection. No token or
-draft enters the wire protocol.
+Only a matching sent ACK permits omitting a body from the sender's offer.
+Recheck graph headers, plans and grants. A bounded per-store index may reuse
+a verified Run's native byte totals, headers, identities and file slots only
+while its Room ticket matches inside the transaction. Read frozen Plan fields
+again and remeasure referenced files outside the transaction. For these Runs,
+the private ticket differs from the sent stamp so losing the dependency index
+forces fresh projection. Always reproject external tool dependencies. A fresh
+WANT can still request the original hash. Lost tokens, missing receipts and
+races fall back to ordinary projection. No token or draft enters the wire
+protocol.
+
+An exact echo in the same authenticated exchange can finish without a second
+join only after verifying the sent receipt, checking the received manifest
+against that offer and a fresh local projection, and rechecking permission
+and file availability. Otherwise use the regular receive and merge path.
+An incoming history always uses complete records, never sender-only headers.
 
 ### Version 5 history checkpoints
 

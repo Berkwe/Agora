@@ -28,6 +28,138 @@ class RemoteSourceIsolationTest {
         runtime = RemoteRuntime("active", "turn", "model", effort = "low"), models = listOf(model), hydrationEnabled = true,
     )
 
+    @Test fun sharedCliControlsRequireBothGrantsAndNeverApplyToChildrenOrClaude() {
+        val state = snapshot(cli)
+        assertFalse(state.supportsCodexControls)
+        val granted = caps.copy(codexControls = true)
+        val configured = state.copy(devices = listOf(state.devices.single().copy(
+            adapters = listOf(cli.copy(capabilities = granted)))))
+        assertFalse(configured.supportsCodexControls)
+        val session = requireNotNull(state.session)
+        val admitted = configured.copy(session = session.copy(access = session.access!!.copy(capabilities = granted)))
+        assertTrue(admitted.canEditPermission)
+        assertTrue(admitted.canReplyToPrompt)
+        assertFalse(admitted.canCompact)
+        assertTrue(admitted.copy(runtime = RemoteRuntime("idle", null, "model")).canCompact)
+        assertFalse(admitted.copy(session = admitted.session!!.copy(parentId = "root")).canEditPermission)
+        val claude = cli.copy(id = "claude-code", family = "claude", capabilities = granted)
+        assertFalse(admitted.copy(devices = listOf(state.devices.single().copy(adapters = listOf(claude))),
+            adapterSelections = mapOf("device" to claude.id)).supportsCodexControls)
+    }
+
+    @Test fun cliAndClaudeQueueOnlyForTheExactSettingsOwner() {
+        for (adapter in listOf(cli, cli.copy(id = "claude-code", family = "claude"),
+            cli.copy(id = "claude-desktop", family = "claude", origin = "desktop"))) {
+            val base = snapshot(cli)
+            val state = base.copy(devices = listOf(base.devices.single().copy(adapters = listOf(adapter))),
+                adapterSelections = mapOf("device" to adapter.id))
+            assertFalse(state.canQueueBehindSettings)
+            val pending = state.copy(optimisticSettings = mapOf(state.settingsKey!! to RemoteSettings(effort = "high")))
+            assertTrue(pending.canQueueBehindSettings)
+            val session = pending.session!!
+            assertFalse(pending.copy(session = session.copy(access = session.access!!.copy(binding = "other"))).canQueueBehindSettings)
+        }
+    }
+
+    @Test fun restoredRowDropsArchivedGrantAndKeepsDraftUntilRefresh() = runTest {
+        val base = snapshot()
+        val row = base.session!!.copy(status = "archived")
+        val owner = base.draftOwner(row)
+        val state = base.copy(session = null, sessions = listOf(row), drafts = mapOf(owner to "keep"))
+        val client = mockk<FiloClient>()
+        coEvery { client.unarchiveSession(row.id) } returns Unit
+        val result = state.afterManagement(row, client.changeArchive(row, restore = true))
+        assertNull(result.sessions.single().status)
+        assertNull(result.sessions.single().access)
+        assertEquals("keep", result.drafts[owner])
+        coVerify(exactly = 0) { client.archiveSession(any()) }
+    }
+
+    @Test fun familyStatusReadsAreBatchedAndCannotOverwriteAnotherSelection() = runTest {
+        val state = MutableStateFlow(snapshot())
+        val client = mockk<FiloClient>()
+        val ids = List(14) { "worker-$it" }
+        val calls = mutableListOf<List<String>>()
+        val gate = CompletableDeferred<Unit>()
+        coEvery { client.statuses(any()) } coAnswers {
+            val requested = firstArg<List<String>>()
+            calls += requested
+            if (calls.size == 2) gate.await()
+            requested.map { RemoteSessionStatus(it, "active", "turn") }
+        }
+        val job = backgroundScope.async {
+            watchRemoteAgentStatuses(state, state.value.accessOwner!!, ids + "session", { client })
+        }
+        runCurrent()
+        assertEquals(ids.chunked(12), calls)
+        assertEquals("active", state.value.sessionStatuses[state.value.sessionKey(ids.first())]?.status)
+        state.value = snapshot(binding = "changed")
+        gate.complete(Unit)
+        job.await()
+        assertTrue(state.value.sessionStatuses.isEmpty())
+    }
+
+    @Test fun childPermissionsAreReadOnlyEvenWithAFullDesktopGrant() = runTest {
+        val root = snapshot()
+        val child = root.session!!.copy(id = "worker", parentId = "session")
+        val state = MutableStateFlow(root.copy(session = child, runtime = root.runtime!!.copy(permission = "ask")))
+        val client = mockk<FiloClient>()
+        val mutation = RemoteSettingsMutation(backgroundScope, state, { client }, { client }, { _, _ -> true },
+            { 1 }, { 1 }, { _, _, _, _ -> error("unexpected update") }, {}, { null })
+        assertTrue(root.canEditPermission)
+        assertFalse(state.value.canEditPermission)
+        mutation.setPermission("full")
+        runCurrent()
+        assertEquals("ask", state.value.selectedPermission)
+        assertFalse(state.value.settingsPending)
+        coVerify(exactly = 0) { client.desktopControl(any(), any()) }
+    }
+
+    @Test fun permissionAndEffortStayEditableAndOnlyTheFinalChoiceReleasesSend() = runTest {
+        val state = MutableStateFlow(snapshot())
+        val client = mockk<FiloClient>()
+        val gate = CompletableDeferred<Unit>()
+        var runtime = state.value.runtime!!.copy(permission = "ask")
+        val modes = mutableListOf<String>()
+        coEvery { client.desktopControl(any(), any()) } coAnswers {
+            modes += secondArg<String>()
+            gate.await()
+            runtime = runtime.copy(permission = secondArg())
+        }
+        coEvery { client.updateSettings(any(), any()) } coAnswers {
+            runtime = runtime.copy(effort = secondArg<RemoteSettings>().effort)
+        }
+        coEvery { client.conversation(any(), any()) } answers { bodyPage(emptyList(), null, emptyList(), runtime) }
+        val mutation = RemoteSettingsMutation(backgroundScope, state, { client }, { client }, { _, _ -> true },
+            { 1 }, { 1 }, { _, _, _, page -> state.value = state.value.copy(runtime = page.runtime) }, {}, { null })
+        mutation.setPermission("guardian")
+        assertEquals("guardian", state.value.selectedPermission)
+        runCurrent()
+        mutation.setPermission("full")
+        mutation.setThinkingLevel("high")
+        mutation.setPermission("ask")
+        assertEquals("ask", state.value.selectedPermission)
+        assertEquals("high", state.value.selectedEffort)
+        assertTrue(state.value.canChooseModel && state.value.canEditPermission && state.value.canEditSettings)
+        assertFalse(state.value.controlling)
+        var fired = 0
+        repeat(2) { mutation.afterSettings { fired++ } }
+        assertEquals(0, fired)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("guardian", "ask"), modes)
+        assertEquals(1, fired)
+        assertFalse(state.value.settingsPending)
+        assertEquals("ask", state.value.runtime?.permission)
+        assertEquals("high", state.value.runtime?.effort)
+        coEvery { client.desktopControl(any(), any()) } throws java.io.IOException("not applied")
+        mutation.setPermission("guardian")
+        mutation.afterSettings { fired++ }
+        runCurrent()
+        assertEquals(1, fired)
+        assertEquals("ask", state.value.selectedPermission)
+    }
+
     @Test fun settingsMergeOnlyOnOneBindingAndRejectOtherCanonicalAccessWhilePending() = runTest {
         val state = MutableStateFlow(snapshot())
         val connection = mockk<FiloClient>()
