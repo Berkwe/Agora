@@ -2,9 +2,10 @@ package com.newoether.agora.ui.settings
 
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Visibility
@@ -44,6 +45,7 @@ fun SettingsOrchestrationPage(onBack: () -> Unit) {
     val notifyOnAgentCompletion by store.notifyOnAgentCompletion.collectAsState()
     val unlimitedBudgetMode by store.unlimitedBudgetMode.collectAsState()
     val allowSubagentSystemPrompt by store.allowSubagentSystemPrompt.collectAsState()
+    val antigravityMode by store.antigravityMode.collectAsState()
 
     CollapsingSettingsScaffold(
         title = stringResource(R.string.settings_orchestration),
@@ -74,6 +76,29 @@ fun SettingsOrchestrationPage(onBack: () -> Unit) {
                                     value = enabled,
                                     role = Role.Switch,
                                     onValueChange = store::setEnabled,
+                                ),
+                        )
+                    },
+                    {
+                        SettingsItem(
+                            headlineContent = { Text(stringResource(R.string.antigravity_mode_title)) },
+                            supportingContent = { Text(stringResource(R.string.antigravity_mode_desc)) },
+                            leadingContent = {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            trailingContent = {
+                                Switch(checked = antigravityMode, onCheckedChange = null)
+                            },
+                            modifier = Modifier
+                                .testTag("antigravity-mode-enable")
+                                .toggleable(
+                                    value = antigravityMode,
+                                    role = Role.Switch,
+                                    onValueChange = store::setAntigravityMode,
                                 ),
                         )
                     },

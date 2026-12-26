@@ -394,6 +394,15 @@ internal fun MessageItem(
                             onDelete = onShowDelete,
                         )
                     }
+                } else if (message.participant == Participant.USER &&
+                    LocalAntigravityMode.current &&
+                    !isEditing &&
+                    isAntigravityFoldableAgentMessage(displayMessage)
+                ) {
+                    AntigravityFoldedAgentEvent(
+                        message = displayMessage,
+                        modifier = contextAlpha,
+                    )
                 } else if (message.participant == Participant.USER) {
                     UserMessageBubble(
                         message = displayMessage,

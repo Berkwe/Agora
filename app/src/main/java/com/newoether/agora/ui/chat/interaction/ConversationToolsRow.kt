@@ -71,21 +71,54 @@ internal fun BoxScope.ChatConversationToolsOverlay(
     val loaded by viewModel.loadedMessagesConversationId.collectAsState()
     val subagents = family.forSelection(conversationId)
     val scope = rememberCoroutineScope()
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    val orchSettings = remember(appContext) {
+        (appContext.applicationContext as? com.newoether.agora.AgoraApplication)?.requireContainer()?.orchestrationSettings
+    }
+    val antigravityMode by (orchSettings?.antigravityMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+    val orchSnapshot = if (antigravityMode) rememberOrchestrationSnapshot(conversationId) else null
+    val activeTodos = plan.second.todos.takeIf { plan.first == conversationId }.orEmpty()
+    val activeGoal = plan.second.goal?.takeIf { plan.first == conversationId }
+    val antigravityMission = remember(antigravityMode, activeGoal, activeTodos, orchSnapshot, subagents) {
+        if (!antigravityMode) null
+        else buildAntigravityMissionState(
+            goal = activeGoal,
+            todos = activeTodos,
+            orchTasks = orchSnapshot?.tasks.orEmpty(),
+            orchAgents = orchSnapshot?.agents.orEmpty(),
+            classicSubagents = subagents?.agents.orEmpty(),
+        )
+    }
+    var missionCardHeight by remember { mutableFloatStateOf(0f) }
     ChatUserInteractionBarHost(viewModel, conversationId, autoWrapCodeBlocks) { waiting, revealKey, expanded, expansion, interaction ->
         Column(
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomBarHeight),
         ) {
-            ConversationOrchestrationCapsuleStrip(
-                conversationId = conversationId,
-                onSelectConversation = { id -> scope.launch { viewModel.selectConversation(id) } },
-            )
+            if (antigravityMode && antigravityMission != null) {
+                AntigravityMissionCard(
+                    conversationId = conversationId,
+                    mission = antigravityMission,
+                    orchSnapshot = orchSnapshot,
+                    onSelectConversation = { id -> scope.launch { viewModel.selectConversation(id) } },
+                    onHeightChanged = { h ->
+                        missionCardHeight = if (antigravityMission.hasVisibleContent) h else 0f
+                        onHeightChanged(missionCardHeight)
+                        onMessageInsetChanged(missionCardHeight)
+                    },
+                )
+            } else {
+                ConversationOrchestrationCapsuleStrip(
+                    conversationId = conversationId,
+                    onSelectConversation = { id -> scope.launch { viewModel.selectConversation(id) } },
+                )
+            }
             ConversationToolsRow(
                 conversationId = conversationId,
-                items = plan.second.todos.takeIf { plan.first == conversationId }.orEmpty(),
-                goal = plan.second.goal?.takeIf { plan.first == conversationId }?.let {
+                items = if (antigravityMode) emptyList() else activeTodos,
+                goal = if (antigravityMode) null else activeGoal?.let {
                     conversationGoal(it.objective, it.status)
                 },
-                agents = subagents?.agents.orEmpty(),
+                agents = if (antigravityMode) emptyList() else subagents?.agents.orEmpty(),
                 familyId = subagents?.familyId,
                 subagentCapsuleDisplayMode = capsuleDisplayMode,
                 hasInteraction = waiting,
@@ -96,8 +129,14 @@ internal fun BoxScope.ChatConversationToolsOverlay(
                 interactionExpansion = expansion,
                 interaction = interaction,
                 onSelect = { id -> scope.launch { viewModel.selectConversation(id) } },
-                onHeightChanged = onHeightChanged,
-                onMessageInsetChanged = onMessageInsetChanged,
+                onHeightChanged = { h ->
+                    val combined = if (antigravityMode) maxOf(h, missionCardHeight) else h
+                    onHeightChanged(combined)
+                },
+                onMessageInsetChanged = { inset ->
+                    val combined = if (antigravityMode) maxOf(inset, missionCardHeight) else inset
+                    onMessageInsetChanged(combined)
+                },
             )
         }
     }

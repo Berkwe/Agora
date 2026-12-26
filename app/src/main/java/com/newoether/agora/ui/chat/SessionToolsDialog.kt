@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Checklist
@@ -47,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -106,6 +109,11 @@ internal fun SessionToolsDialog(
     val carried = groups.filter { it.unavailable == null }
     val leftOut = groups.filter { it.unavailable != null }
     val listState = rememberLazyListState()
+    val appContext = LocalContext.current
+    val orchSettings = remember(appContext) {
+        (appContext.applicationContext as? com.newoether.agora.AgoraApplication)?.requireContainer()?.orchestrationSettings
+    }
+    val antigravityMode by (orchSettings?.antigravityMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
 
     SmoothBottomSheet(
         onDismissRequest = onDismiss,
@@ -149,6 +157,49 @@ internal fun SessionToolsDialog(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 4.dp, bottom = smoothSheetBottomPadding()),
             ) {
+                if (orchSettings != null) {
+                    item(key = "antigravity_mode_toggle") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = ROW_OUTER_PADDING, vertical = 4.dp)
+                                .clip(OPTION_HIGHLIGHT_SHAPE)
+                                .clickable { orchSettings.setAntigravityMode(!antigravityMode) }
+                                .padding(horizontal = ROW_INNER_PADDING, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(ICON_GAP),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = if (antigravityMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(ICON_SIZE),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.antigravity_mode_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    stringResource(R.string.antigravity_mode_short_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Switch(
+                                checked = antigravityMode,
+                                onCheckedChange = orchSettings::setAntigravityMode,
+                            )
+                        }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                        )
+                    }
+                }
                 items(carried, key = { it.group.id }) { groupTools ->
                     val group = groupTools.group
                     GroupRow(

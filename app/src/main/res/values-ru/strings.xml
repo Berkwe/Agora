@@ -806,4 +806,17 @@
     <string name="settings_orchestration_desc">Multi-agent groups, task DAG, resource locks, and E-Stop controls</string>
     <string name="subagent_delete">Delete subagent</string>
     <string name="subagent_delete_confirm">Stop and permanently delete subagent "%1$s"?</string>
+    <string name="antigravity_active_agents">%1$d active</string>
+    <string name="antigravity_activity_summary">%1$d tool(s)</string>
+    <string name="antigravity_agent_update">Agent update</string>
+    <string name="antigravity_all_steps_done">All steps completed</string>
+    <string name="antigravity_inspect_trace">Inspect trace</string>
+    <string name="antigravity_mission_plan">Mission Plan</string>
+    <string name="antigravity_mode_desc">Clean mission checklist UI: collapses thinking, tool rows, and inter-agent messages into progressive checkable steps with a crisp final summary, and guides planning &amp; orchestration.</string>
+    <string name="antigravity_mode_short_desc">Goal checklist, folded tools &amp; agent chatter, clean final replies</string>
+    <string name="antigravity_mode_title">Antigravity Mode</string>
+    <string name="antigravity_steps_progress">%1$d/%2$d steps</string>
+    <string name="antigravity_thinking">Thinking…</string>
+    <string name="antigravity_thought_included">Thought</string>
+    <string name="antigravity_working">Working…</string>
 </resources>

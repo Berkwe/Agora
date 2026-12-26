@@ -137,6 +137,11 @@ internal fun MessageList(
     leadingContentLayer: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
 ) {
     val motionPolicy = LocalAgoraMotionPolicy.current
+    val appCtx = androidx.compose.ui.platform.LocalContext.current
+    val antigravityMode by remember(appCtx) {
+        (appCtx.applicationContext as? com.newoether.agora.AgoraApplication)?.requireContainer()?.orchestrationSettings?.antigravityMode
+            ?: kotlinx.coroutines.flow.MutableStateFlow(false)
+    }.collectAsState()
     val streamingMessageId = streamingMessage?.id
     val groupedSegmentAutoExpansionController = remember(conversationId) {
         GroupedSegmentAutoExpansionController()
@@ -521,6 +526,7 @@ internal fun MessageList(
             ?.let { height -> Modifier.heightIn(min = height) }
             ?: Modifier
         val deleteTargetMessageId = presentation?.deleteTargetMessageId ?: message.id
+        androidx.compose.runtime.CompositionLocalProvider(com.newoether.agora.ui.chat.message.LocalAntigravityMode provides antigravityMode) {
         MessageItem(
             message = message,
             conversationId = conversationId,
@@ -724,6 +730,7 @@ internal fun MessageList(
             },
             thoughtExpandedStates = thoughtExpandedStates,
         )
+        }
     }
     MessageSegmentDetailHost(
         conversationId = conversationId,

@@ -83,7 +83,7 @@ class OrchestrationCoordinator(
         unlimitedModeOverrides[rootConversationId] = unlimited; return unlimited
     }
     private val promptBuilder = AgentRuntimeContextPromptBuilder(orchDao, chatDao, agentControlStore, ::isUnlimitedBudget)
-    suspend fun buildAgentIdentityPrompt(conversationId: String, orchestrationEnabled: Boolean = false): String? = promptBuilder.buildForConversation(conversationId, orchestrationEnabled)
+    suspend fun buildAgentIdentityPrompt(conversationId: String, orchestrationEnabled: Boolean = false, antigravityMode: Boolean = false): String? = promptBuilder.buildForConversation(conversationId, orchestrationEnabled, antigravityMode)
 
     val resourceLocks = OrchestrationResourceLockManager(taskDao, clock)
 

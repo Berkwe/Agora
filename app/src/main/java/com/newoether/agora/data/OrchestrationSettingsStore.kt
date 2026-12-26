@@ -36,6 +36,7 @@ class OrchestrationSettingsStore(
         val NOTIFY_ON_AGENT_COMPLETION = booleanPreferencesKey("orchestration_notify_on_agent_completion")
         val UNLIMITED_BUDGET_MODE = booleanPreferencesKey("orchestration_unlimited_budget_mode")
         val ALLOW_SUBAGENT_SYSTEM_PROMPT = booleanPreferencesKey("orchestration_allow_subagent_system_prompt")
+        val ANTIGRAVITY_MODE = booleanPreferencesKey("orchestration_antigravity_mode")
     }
 
     private val data = context.orchestrationDataStore.data
@@ -75,6 +76,10 @@ class OrchestrationSettingsStore(
     val allowSubagentSystemPrompt: StateFlow<Boolean> = data
         .map { it[Keys.ALLOW_SUBAGENT_SYSTEM_PROMPT] ?: true }
         .stateIn(scope, SharingStarted.Eagerly, true)
+
+    val antigravityMode: StateFlow<Boolean> = data
+        .map { it[Keys.ANTIGRAVITY_MODE] ?: false }
+        .stateIn(scope, SharingStarted.Eagerly, false)
 
     fun setEnabled(value: Boolean) {
         scope.launch { context.orchestrationDataStore.edit { it[Keys.ENABLED] = value } }
@@ -122,5 +127,9 @@ class OrchestrationSettingsStore(
 
     fun setAllowSubagentSystemPrompt(value: Boolean) {
         scope.launch { context.orchestrationDataStore.edit { it[Keys.ALLOW_SUBAGENT_SYSTEM_PROMPT] = value } }
+    }
+
+    fun setAntigravityMode(value: Boolean) {
+        scope.launch { context.orchestrationDataStore.edit { it[Keys.ANTIGRAVITY_MODE] = value } }
     }
 }

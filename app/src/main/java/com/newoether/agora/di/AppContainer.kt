@@ -88,7 +88,13 @@ class AppContainer(
         // Every Provider request reports its usage here once it ends; start the writer before
         // any generation can run. The DAO is resolved lazily so startup does not open the database.
         com.newoether.agora.data.UsageRecorder.initialize({ database.usageLedgerDao() }, appScope)
-        com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultAgentIdentityPromptProvider = { id -> orchestrationCoordinator.buildAgentIdentityPrompt(id, orchestrationEnabled = orchestrationSettings.enabled.value) }
+        com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultAgentIdentityPromptProvider = { id ->
+            orchestrationCoordinator.buildAgentIdentityPrompt(
+                conversationId = id,
+                orchestrationEnabled = orchestrationSettings.enabled.value,
+                antigravityMode = orchestrationSettings.antigravityMode.value,
+            )
+        }
         com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultSubagentSystemPromptProvider = { id ->
             if (!orchestrationSettings.allowSubagentSystemPrompt.value) null
             else orchestrationCoordinator.agentControlStore.get(id)?.customSystemPrompt ?: subagentManager.controlStore.get(id)?.customSystemPrompt

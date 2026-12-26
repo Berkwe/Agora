@@ -291,7 +291,20 @@ internal fun AssistantMessageContent(
                     )}:compact-answer"
                 }
 
-                if (useTimelineSegments) {
+                val antigravityMode = LocalAntigravityMode.current
+                if (antigravityMode) {
+                    val agSummary = remember(detailSegments, message.thoughts) {
+                        summarizeAntigravityTurn(detailSegments, message.thoughts)
+                    }
+                    AntigravityActivityPill(
+                        summary = agSummary,
+                        isStreaming = isStreaming,
+                        generationActive = generationActive,
+                        onInspectTrace = { onSegmentSelected(detailSegments.indices.toList(), true) },
+                    )
+                }
+
+                if (useTimelineSegments && !antigravityMode) {
                     TimelineSegmentsContent(
                         segments = orderedSegments,
                         detailSegments = detailSegments,
@@ -326,7 +339,7 @@ internal fun AssistantMessageContent(
                 }
 
                 // Shared Thinking card for Bottom Sheet and legacy segment presentation.
-                if (compactVisible) {
+                if (compactVisible && !antigravityMode) {
                     AnimatedTimelineBlockAppearance(
                         animationKey = compactAppearanceKey,
                         appearanceRegistry = segmentAppearanceRegistry,
@@ -371,6 +384,7 @@ internal fun AssistantMessageContent(
                 }
 
                 val answerBodyText = presentation.answerBodyText
+                    ?: if (antigravityMode) message.text.takeIf(String::isNotBlank) else null
                 val answerProjection = remember(answerBodyText, citations, isStreaming) {
                     citationMarkdownProjection(
                         answerText = answerBodyText.orEmpty(),
@@ -405,7 +419,7 @@ internal fun AssistantMessageContent(
                         .fillMaxWidth()
                         .noOpBringIntoView()
                 ) {
-                    if (answerContent.isNotEmpty() && !useTimelineSegments) {
+                    if (answerContent.isNotEmpty() && (!useTimelineSegments || antigravityMode)) {
                         CitationTerminalProjectionHost(
                             animationKey = "${message.id}:answer",
                             projection = answerProjection,
