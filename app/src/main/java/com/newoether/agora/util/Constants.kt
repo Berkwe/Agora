@@ -75,7 +75,6 @@ object Constants {
     const val PROVIDER_LOCAL = ModelConstants.PROVIDER_LOCAL
     const val PROVIDER_OPENAI = ModelConstants.PROVIDER_OPENAI
     const val PROVIDER_OLLAMA = ModelConstants.PROVIDER_OLLAMA
-    const val PROVIDER_ANTIGRAVITY_ACP = ModelConstants.PROVIDER_ANTIGRAVITY_ACP
     const val PROVIDER_GOOGLE = ModelConstants.PROVIDER_GOOGLE
     const val PROVIDER_ANTHROPIC = ModelConstants.PROVIDER_ANTHROPIC
     const val PROVIDER_DEEPSEEK = ModelConstants.PROVIDER_DEEPSEEK
@@ -84,6 +83,7 @@ object Constants {
     const val PROVIDER_OPEN_ROUTER = ModelConstants.PROVIDER_OPEN_ROUTER
     const val PROVIDER_OPENCODE_GO = ModelConstants.PROVIDER_OPENCODE_GO
     const val PROVIDER_CHATGPT = ModelConstants.PROVIDER_CHATGPT
+    const val PROVIDER_OPENCODE_ACCOUNT = ModelConstants.PROVIDER_OPENCODE_ACCOUNT
     const val PROVIDER_DEEPSEEK_ACCOUNT = ModelConstants.PROVIDER_DEEPSEEK_ACCOUNT
     const val PROVIDER_UNKNOWN = ModelConstants.PROVIDER_UNKNOWN
     /** Placeholder model ID used as StateFlow/DataStore cold-start fallback and

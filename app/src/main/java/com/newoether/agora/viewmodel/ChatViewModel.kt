@@ -85,6 +85,7 @@ class ChatViewModel(
         settings = settingsRepository,
         transfers = conversationSettingsTransfers,
         scope = viewModelScope,
+        peerDraft = PeerNewChatScope(application as? com.newoether.agora.AgoraApplication, viewModelScope),
     )
     internal val messagePayloadHydration =
         ConversationMessagePayloadHydration(convRepo, appContext)
@@ -103,6 +104,7 @@ class ChatViewModel(
         hydrateAttachment = attachmentProcessor::hydrateDraftAttachment,
     )
     internal val conversationComposer = ConversationComposerController(
+        peerDraft = conversationWorkspaces.peerDraft,
         scope = viewModelScope,
         drafts = composerDrafts,
         processor = attachmentProcessor,
@@ -328,7 +330,7 @@ class ChatViewModel(
         get() = selectionController.selectedConversationGenerationSnapshot
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val currentConversation: StateFlow<ChatConversation?> = currentConversationId
-        .flatMapLatest { id -> if (id == null) flowOf(null) else convRepo.observeConversation(id) }
+        .flatMapLatest { id -> if (id == null) flowOf(null) else selectionController.observeSelectedChat(id) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val unreadGenerationAcknowledger = UnreadGenerationAcknowledger(
         currentConversation = currentConversation,
@@ -594,12 +596,13 @@ class ChatViewModel(
         )
     }
 
-    private val generationController: MessageGenerationController
-        get() = chatRuntime.messageGeneration
+    private val generationController: MessageGenerationController get() = chatRuntime.messageGeneration
     internal val conversationComposerSubmission by lazy {
         ConversationComposerSubmissionController(
             scope = viewModelScope,
             composers = conversationComposer,
+            peerDraft = conversationComposer.peerDraft,
+            onSyncReviewRequired = { emitSnackbar(appContext.getString(R.string.peer_review)) },
             drafts = composerDrafts,
             captureTarget = { ownerId ->
                 generationController.captureForegroundSendTarget(

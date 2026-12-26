@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.newoether.agora.R
 import com.newoether.agora.data.CustomProviderConfig
+import com.newoether.agora.data.DEFAULT_SIDEBAR_WIDTH_DP
 import com.newoether.agora.data.repository.SettingsRepository
 import com.newoether.agora.viewmodel.ChatViewModel
 import io.mockk.every
@@ -255,10 +256,13 @@ class SettingsSubagentPageTest {
         every { settings.blurEffectsEnabled } returns MutableStateFlow(false)
         every { settings.reduceMotion } returns MutableStateFlow(true)
         every { settings.stickToBottom } returns MutableStateFlow(true)
+        every { settings.sidebarWidthDp } returns MutableStateFlow(DEFAULT_SIDEBAR_WIDTH_DP)
         every { settings.messageNavigation } returns MutableStateFlow(true)
         every { settings.parseInlineDollarMath } returns MutableStateFlow(false)
         every { settings.autoWrapCodeBlocks } returns MutableStateFlow(false)
         every { settings.codeBlockFontSizeSp } returns MutableStateFlow(14)
+        every { settings.fontScales.uiFontScalePercent } returns MutableStateFlow(100)
+        every { settings.fontScales.chatFontScalePercent } returns MutableStateFlow(100)
         every { settings.hapticsEnabled } returns MutableStateFlow(false)
         every { settings.toolCallDisplayMode } returns MutableStateFlow("expanded")
         every { settings.thinkingSegmentDisplayMode } returns MutableStateFlow("card")

@@ -61,6 +61,35 @@ class RagToolProviderDetailsTest {
         coVerify(exactly = 0) { repository.getMessagesByIds(listOf(round.id)) }
     }
 
+
+    @Test fun readIncludesThoughtsOnlyWhenRequested() = runTest {
+        val withLegacy = message("legacy", text = "answer 1").copy(thoughts = "direct reasoning")
+        val withSegment = message(
+            "segment",
+            parent = withLegacy.id,
+            text = "answer 2",
+            segments = listOf(MessageSegment("thought", "segment reasoning")),
+        )
+        seed(listOf(withLegacy, withSegment))
+
+        val hidden = read()
+        assertEquals("false", hidden.getValue("thoughts_included").jsonPrimitive.content)
+        assertEquals("true", hidden.getValue("has_hidden_thoughts").jsonPrimitive.content)
+        assertFalse(hidden.toString().contains("direct reasoning"))
+        assertFalse(hidden.toString().contains("segment reasoning"))
+
+        val shown = read(""", "include_thoughts":true""")
+        assertEquals("true", shown.getValue("thoughts_included").jsonPrimitive.content)
+        assertEquals("false", shown.getValue("has_hidden_thoughts").jsonPrimitive.content)
+        val rows = shown.getValue("messages").jsonArray.map { it.jsonObject }
+        assertEquals("direct reasoning", rows[0].getValue("thoughts").jsonPrimitive.content)
+        assertEquals("segment reasoning", rows[1].getValue("thoughts").jsonPrimitive.content)
+
+        val camel = read(""", "includeThoughts":true""")
+        assertEquals("true", camel.getValue("thoughts_included").jsonPrimitive.content)
+        assertEquals("direct reasoning", camel.getValue("messages").jsonArray[0].jsonObject.getValue("thoughts").jsonPrimitive.content)
+    }
+
     @Test fun readExposesStructuredTerminalErrorWhenPresent() = runTest {
         val failed = message(
             id = "failed",
@@ -114,7 +143,7 @@ class RagToolProviderDetailsTest {
             definitions.getValue("conversation_search").function.parameters.properties.keys,
         )
         assertEquals(
-            setOf("conversation_id", "offset", "after_message_id", "limit"),
+            setOf("conversation_id", "offset", "after_message_id", "limit", "include_thoughts"),
             definitions.getValue("conversation_read").function.parameters.properties.keys,
         )
     }

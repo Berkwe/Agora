@@ -98,11 +98,23 @@ class OrchestrationInspector(
                 }
             }
 
+        fun extractRawThoughts(raw: String?, segments: List<MessageSegment>): String? {
+            raw?.takeIf(String::isNotBlank)?.let { return it }
+            val joined = segments.asSequence()
+                .filter { it.type == "thought" && !it.content.isNullOrBlank() }
+                .mapNotNull { it.content }
+                .joinToString("\n\n")
+            return joined.takeIf(String::isNotBlank)
+        }
+
+        var hasAnyThoughts = false
         val liveState = registry.get(targetAgentId)
         val liveMsg = if (includeLive) liveState?.streamingMessage?.value else null
         val liveText = liveMsg?.text?.takeIf(String::isNotBlank)?.let(::sanitizeAndBound)
+        val rawLiveThoughts = liveMsg?.let { extractRawThoughts(it.thoughts, it.segments.orEmpty()) }
+        if (rawLiveThoughts != null) hasAnyThoughts = true
         val liveThoughts = if (includeThoughts) {
-            liveMsg?.thoughts?.takeIf(String::isNotBlank)?.let(::sanitizeAndBound)
+            rawLiveThoughts?.let(::sanitizeAndBound)
         } else {
             null
         }
@@ -130,6 +142,8 @@ class OrchestrationInspector(
                 val decodedSegments = msg.toolCallJson?.let { raw ->
                     runCatching { json.decodeFromString<List<MessageSegment>>(raw) }.getOrNull()
                 }.orEmpty()
+                val rawMsgThoughts = extractRawThoughts(msg.thoughts, decodedSegments)
+                if (rawMsgThoughts != null) hasAnyThoughts = true
                 historySnapshots += OrchHistoryMessageSnapshot(
                     messageId = msg.id,
                     runId = msg.runId,
@@ -137,7 +151,7 @@ class OrchestrationInspector(
                     participant = msg.participant.name,
                     status = msg.status.name,
                     text = sanitizeAndBound(msg.text),
-                    thoughts = if (includeThoughts) msg.thoughts?.let(::sanitizeAndBound) else null,
+                    thoughts = if (includeThoughts) rawMsgThoughts?.let(::sanitizeAndBound) else null,
                     segments = projectSegments(decodedSegments),
                     timestamp = msg.timestamp,
                 )
@@ -189,6 +203,8 @@ class OrchestrationInspector(
             liveSegments = liveSegments,
             history = historySnapshots,
             nextCursorSequence = nextCursor,
+            thoughtsIncluded = includeThoughts,
+            hasHiddenThoughts = !includeThoughts && hasAnyThoughts,
             truncated = truncated,
             redactedCount = totalRedacted,
         )

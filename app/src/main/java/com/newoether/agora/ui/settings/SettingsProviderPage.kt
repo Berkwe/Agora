@@ -161,7 +161,7 @@ internal fun providerStatus(
             ProviderStatus(false, stringResource(R.string.provider_account_signed_out))
         }
     }
-    if (isUrlConfigured || name == Constants.PROVIDER_OLLAMA || name == Constants.PROVIDER_ANTIGRAVITY_ACP) {
+    if (isUrlConfigured || name == Constants.PROVIDER_OLLAMA) {
         val url = baseUrls[name]?.takeIf(String::isNotBlank)
         return ProviderStatus(url != null, url ?: notConfigured)
     }

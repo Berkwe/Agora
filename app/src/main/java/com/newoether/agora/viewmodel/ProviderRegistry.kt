@@ -117,7 +117,7 @@ internal fun providerConfigurationIsValid(
     accountSignedIn != null -> accountSignedIn
     providerName == DebugProvider.PROVIDER_NAME -> debugProviderEnabled
     providerName == Constants.PROVIDER_LOCAL -> true
-    !builtIn || providerName == Constants.PROVIDER_OLLAMA || providerName == Constants.PROVIDER_ANTIGRAVITY_ACP -> !effectiveBaseUrl.isNullOrBlank()
+    !builtIn || providerName == Constants.PROVIDER_OLLAMA -> !effectiveBaseUrl.isNullOrBlank()
     else -> activeKey.isNotBlank()
 }
 
@@ -139,9 +139,8 @@ class ProviderRegistry(
     private val scope: CoroutineScope,
     appVersion: String = "?",
     accountProviders: Map<String, LlmProvider> = emptyMap(),
-    extraBuiltInProviders: Map<String, LlmProvider> = emptyMap(),
 ) {
-    private val builtInProviders: Map<String, LlmProvider> = accountProviders + extraBuiltInProviders + mapOf(
+    private val builtInProviders: Map<String, LlmProvider> = accountProviders + mapOf(
         Constants.PROVIDER_GOOGLE to GeminiProvider(),
         Constants.PROVIDER_OPENAI to OpenAiProvider(),
         Constants.PROVIDER_ANTHROPIC to AnthropicProvider(),

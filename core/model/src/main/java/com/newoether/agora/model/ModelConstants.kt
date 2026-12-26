@@ -9,7 +9,6 @@ object ModelConstants {
 
     const val PROVIDER_LOCAL = "Local"
     const val PROVIDER_OLLAMA = "Ollama"
-    const val PROVIDER_ANTIGRAVITY_ACP = "Antigravity (ACP)"
     const val PROVIDER_OPEN_ROUTER = "Open Router"
     const val PROVIDER_OPENCODE_GO = "OpenCode Go"
     const val PROVIDER_OPENAI = "OpenAI"
@@ -18,6 +17,7 @@ object ModelConstants {
     const val PROVIDER_DEEPSEEK = "DeepSeek"
     /** Account sign-in providers: ChatGPT plan through SIWC, DeepSeek through its DSH login. */
     const val PROVIDER_CHATGPT = "ChatGPT Account"
+    const val PROVIDER_OPENCODE_ACCOUNT = "OpenCode Account"
     const val PROVIDER_DEEPSEEK_ACCOUNT = "DeepSeek Account"
     const val PROVIDER_QWEN = "Qwen"
     const val PROVIDER_GROQ = "Groq"

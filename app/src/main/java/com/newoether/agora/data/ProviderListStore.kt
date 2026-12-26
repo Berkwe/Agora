@@ -27,10 +27,10 @@ val BUILT_IN_REMOTE_PROVIDERS: List<String> = listOf(
     Constants.PROVIDER_ANTHROPIC,
     Constants.PROVIDER_DEEPSEEK,
     Constants.PROVIDER_DEEPSEEK_ACCOUNT,
+    Constants.PROVIDER_OPENCODE_ACCOUNT,
     Constants.PROVIDER_QWEN,
     Constants.PROVIDER_GROQ,
     Constants.PROVIDER_OLLAMA,
-    Constants.PROVIDER_ANTIGRAVITY_ACP,
     Constants.PROVIDER_OPEN_ROUTER,
     Constants.PROVIDER_OPENCODE_GO,
 )
@@ -61,7 +61,7 @@ internal fun legacyConfiguredBuiltIns(
     apiKeyProviders: Set<String>,
     baseUrls: Map<String, String>,
 ): Set<String> = BUILT_IN_REMOTE_PROVIDERS.filterTo(linkedSetOf()) { name ->
-    if (name == Constants.PROVIDER_OLLAMA || name == Constants.PROVIDER_ANTIGRAVITY_ACP) !baseUrls[name].isNullOrBlank() else name in apiKeyProviders
+    if (name == Constants.PROVIDER_OLLAMA) !baseUrls[name].isNullOrBlank() else name in apiKeyProviders
 }
 
 /** Built-in Provider that owns a prefixed model ID; custom IDs use immutable custom IDs. */

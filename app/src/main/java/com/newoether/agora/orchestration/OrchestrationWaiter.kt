@@ -82,8 +82,12 @@ class OrchestrationWaiter(
                     lastSummary = "INTERRUPTED"
                     return@withTimeoutOrNull true
                 }
-                val memberIds = orchDao.listGroupMemberIds(groupId).filter { it != callerAgentId }
-                val workers = memberIds.mapNotNull { orchDao.getAgent(it) }.filter { it.depth > 0 }
+                val memberIds = orchDao.listGroupMemberIds(groupId).asSequence().filter { it != callerAgentId }.toSet()
+                val workers = if (memberIds.isEmpty()) {
+                    emptyList()
+                } else {
+                    orchDao.listAgents(rootConversationId).filter { it.conversationId in memberIds && it.depth > 0 }
+                }
                 if (workers.isEmpty()) {
                     lastSummary = "EMPTY"
                     return@withTimeoutOrNull true

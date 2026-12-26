@@ -75,6 +75,9 @@ class ConversationRepository(
     fun observeConversation(id: String): Flow<ChatConversation?> =
         chatDao.observeConversation(id).map { it?.toConversation() }
 
+    internal suspend fun isHiddenBySync(id: String): Boolean =
+        database?.syncHistoryDao()?.isHidden(id) == true
+
     fun observeNewChatPersist(): Flow<NewChatPersistEntity?> =
         chatDao.observeNewChatPersist()
 
@@ -286,6 +289,7 @@ class ConversationRepository(
         conversationSettingsJson: String?,
         expectedNewChatPersist: NewChatPersistEntity?,
         at: Long = System.currentTimeMillis(),
+        onFirstInput: (suspend (String) -> Unit)? = null,
     ): RunGraphCommit {
         lateinit var graph: RunGraphCommit
         var scheduled = false
@@ -303,6 +307,7 @@ class ConversationRepository(
                 at,
             )
             claimMessageDirectories(graph.messages)
+            onFirstInput?.invoke(conversation.id)
             scheduled = when {
                 previousRaw == null -> false
                 previous == null -> enqueueAttachmentReconcile()
@@ -763,22 +768,16 @@ class ConversationRepository(
     }
 
     internal suspend fun <T> withSemanticTransaction(
-        messageIds: Collection<String>? = null,
-        updatedAt: Long = System.currentTimeMillis(),
-        conversationId: String? = null,
-        clearMessageIds: Collection<String> = emptyList(),
-        clearAllEmbeddings: Boolean = false,
-        block: suspend () -> T,
+        messageIds: Collection<String>? = null, updatedAt: Long = System.currentTimeMillis(),
+        conversationId: String? = null, clearMessageIds: Collection<String> = emptyList(),
+        clearAllEmbeddings: Boolean = false, block: suspend () -> T,
     ): T {
         val room = database ?: return block()
         val snapshot = semanticModelSnapshotProvider()
         return when {
             messageIds != null -> room.withSemanticSourceMutation(snapshot, messageIds, updatedAt, block)
-            conversationId != null ->
-                room.withSemanticEligibilityMutation(snapshot, conversationId, updatedAt, block)
-            else -> room.withSemanticGraphMutation(
-                snapshot, clearMessageIds, clearAllEmbeddings, updatedAt, block,
-            )
+            conversationId != null -> room.withSemanticEligibilityMutation(snapshot, conversationId, updatedAt, block)
+            else -> room.withSemanticGraphMutation(snapshot, clearMessageIds, clearAllEmbeddings, updatedAt, block)
         }
     }
 

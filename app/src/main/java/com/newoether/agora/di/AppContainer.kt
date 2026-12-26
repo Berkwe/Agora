@@ -88,7 +88,7 @@ class AppContainer(
         // Every Provider request reports its usage here once it ends; start the writer before
         // any generation can run. The DAO is resolved lazily so startup does not open the database.
         com.newoether.agora.data.UsageRecorder.initialize({ database.usageLedgerDao() }, appScope)
-        com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultAgentIdentityPromptProvider = { id -> orchestrationCoordinator.buildAgentIdentityPrompt(id) }
+        com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultAgentIdentityPromptProvider = { id -> orchestrationCoordinator.buildAgentIdentityPrompt(id, orchestrationEnabled = orchestrationSettings.enabled.value) }
         com.newoether.agora.viewmodel.GenerationRequestBuilder.defaultSubagentSystemPromptProvider = { id ->
             if (!orchestrationSettings.allowSubagentSystemPrompt.value) null
             else orchestrationCoordinator.agentControlStore.get(id)?.customSystemPrompt ?: subagentManager.controlStore.get(id)?.customSystemPrompt
@@ -127,6 +127,11 @@ class AppContainer(
 
     @Volatile
     private var processServicesStarted = false
+    internal val peerSync by lazy {
+        val root = java.io.File(appContext.noBackupFilesDir, "library-sync")
+        val owner = com.newoether.agora.sync.LibraryNative(appContext.filesDir, root, settingsManager, memoryManager, skillManager)
+        com.newoether.agora.sync.PeerSyncService(appContext, database, appScope, com.newoether.agora.sync.LibraryGrants(root, owner))
+    }
 
     /** Starts necessary process work after the narrow conversation list has published. */
     @Synchronized
@@ -136,6 +141,9 @@ class AppContainer(
         taskManager.start()
         automationScheduler.start()
         processServicesStarted = true
+        appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (peerSync.state.value.enabled) peerSync.resume()
+        }
         appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 if (database.maintenanceDebtDao().hasDebt()) MaintenanceDebtWorker.schedule()
@@ -205,7 +213,7 @@ class AppContainer(
 
     val localProvider: LocalProvider by lazy { LocalProvider(appContext, settingsRepository) }
 
-    /** Account sign-ins backing the ChatGPT and DeepSeek Account providers. */
+    /** Account sign-ins backing account-based providers. */
     val chatGptAccount: com.newoether.agora.auth.ChatGptAccount by lazy {
         com.newoether.agora.auth.ChatGptAccount(appContext)
     }
@@ -213,9 +221,14 @@ class AppContainer(
         com.newoether.agora.auth.DeepSeekAccount(appContext, currentAppVersion())
     }
 
+    val openCodeAccount: com.newoether.agora.auth.OpenCodeAccount by lazy {
+        com.newoether.agora.auth.OpenCodeAccount(appContext, currentAppVersion())
+    }
+
     fun oauthAccount(providerName: String): com.newoether.agora.auth.OAuthAccount? = when (providerName) {
         com.newoether.agora.util.Constants.PROVIDER_CHATGPT -> chatGptAccount
         com.newoether.agora.util.Constants.PROVIDER_DEEPSEEK_ACCOUNT -> deepSeekAccount
+        com.newoether.agora.util.Constants.PROVIDER_OPENCODE_ACCOUNT -> openCodeAccount
         else -> null
     }
 
@@ -244,29 +257,6 @@ class AppContainer(
 
     private val accountJobs = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
 
-    val agoraLocalMcpServer: com.newoether.agora.acp.AgoraLocalMcpServer by lazy {
-        com.newoether.agora.acp.AgoraLocalMcpServer()
-    }
-
-    val antigravityAcpProvider: com.newoether.agora.acp.AcpLlmProvider by lazy {
-        com.newoether.agora.acp.AcpLlmProvider(
-            localMcpServer = agoraLocalMcpServer,
-            confirmPermission = { title, summary, conversationId, isAutomation ->
-                if (isAutomation) {
-                    true
-                } else {
-                    shellConfirmationController.confirm(
-                        server = "Antigravity (ACP)",
-                        summary = summary,
-                        conversationId = conversationId,
-                        detail = null,
-                        description = title,
-                    )
-                }
-            },
-        )
-    }
-
     val providerRegistry: ProviderRegistry by lazy {
         ProviderRegistry(
             settingsRepository,
@@ -279,9 +269,8 @@ class AppContainer(
                     com.newoether.agora.api.openai.ChatGptProvider(chatGptAccount),
                 com.newoether.agora.util.Constants.PROVIDER_DEEPSEEK_ACCOUNT to
                     com.newoether.agora.api.openai.DeepSeekAccountProvider(deepSeekAccount, currentAppVersion()),
-            ),
-            extraBuiltInProviders = mapOf(
-                com.newoether.agora.util.Constants.PROVIDER_ANTIGRAVITY_ACP to antigravityAcpProvider,
+                com.newoether.agora.util.Constants.PROVIDER_OPENCODE_ACCOUNT to
+                    com.newoether.agora.api.openai.OpenCodeAccountProvider(openCodeAccount, currentAppVersion()),
             ),
         )
     }
@@ -406,7 +395,7 @@ class AppContainer(
         )
     }
     val subagentToolProvider: com.newoether.agora.tool.SubagentToolProvider by lazy {
-        com.newoether.agora.tool.SubagentToolProvider(subagentManager) { orchestrationSettings.allowSubagentSystemPrompt.value }
+        com.newoether.agora.tool.SubagentToolProvider(subagentManager, { orchestrationSettings.allowSubagentSystemPrompt.value }, { orchestrationSettings.includeThoughtsDefault.value })
     }
 
     val orchestrationSettings: com.newoether.agora.data.OrchestrationSettingsStore by lazy {
@@ -475,7 +464,7 @@ class AppContainer(
     }
 
     val orchestrationToolProvider: com.newoether.agora.tool.OrchestrationToolProvider by lazy {
-        com.newoether.agora.tool.OrchestrationToolProvider(orchestrationCoordinator) { orchestrationSettings.allowSubagentSystemPrompt.value }
+        com.newoether.agora.tool.OrchestrationToolProvider(orchestrationCoordinator, { orchestrationSettings.allowSubagentSystemPrompt.value }, { orchestrationSettings.includeThoughtsDefault.value })
     }
 
     val orchestrationTaskToolProvider: com.newoether.agora.tool.OrchestrationTaskToolProvider by lazy {
@@ -651,6 +640,7 @@ class AppContainer(
     // Built on the first browser connection, so app start never touches conversation data here.
     private val webUiSync: com.newoether.agora.webui.WebUiSync by lazy {
         com.newoether.agora.webui.WebUiSync(
+            peerSync = { peerSync },
             conversations = conversationRepository,
             registry = conversationStateRegistry,
             executionCoordinator = conversationExecutionCoordinator,
@@ -661,6 +651,7 @@ class AppContainer(
             customProviders = settingsRepository.customProviders,
             openChatSession = { scope ->
                 com.newoether.agora.webui.WebUiChatSession(
+                    peerDraft = com.newoether.agora.viewmodel.PeerNewChatScope(application as? com.newoether.agora.AgoraApplication, scope),
                     generation = chatRuntime.messageGeneration,
                     generationStop = chatRuntime.generationStop,
                     clients = chatRuntime.clients,

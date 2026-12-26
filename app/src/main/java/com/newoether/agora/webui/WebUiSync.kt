@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.map
@@ -104,6 +105,7 @@ internal class WebUiSync(
     private val contextAccounting: WebUiContextAccounting,
     private val search: suspend (String) -> List<Pair<MessageEntity, Float>>,
     private val projectionDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val peerSync: (() -> com.newoether.agora.sync.PeerSyncService)? = null,
 ) {
     private val connections = java.util.concurrent.ConcurrentHashMap<String, Pair<String, WebUiChatSession>>()
 
@@ -144,9 +146,13 @@ internal class WebUiSync(
                     automationIds = executionCoordinator.activeAutomationConversationIds,
                 ),
                 conversations.observeDrawerInteractions(askUser.requests, shellConfirmation.pendingShellCommand),
-            ) { (limit, items), active, interactions ->
+                peerSync?.invoke()?.chatStatuses ?: flowOf(emptyMap<String, String>()),
+            ) { (limit, items), active, interactions, syncStatuses ->
                 WebSyncEvent.Conversations(items.take(limit).map {
-                    it.toWeb(it.id in active).copy(interaction = interactions.drawerInteraction(it.id)?.name?.lowercase())
+                    it.toWeb(it.id in active).copy(
+                        interaction = interactions.drawerInteraction(it.id)?.name?.lowercase(),
+                        syncStatus = syncStatuses[it.id],
+                    )
                 }, items.size > limit, limit)
             }
             val displayContext = display.distinctUntilChanged()
@@ -376,6 +382,7 @@ internal class WebUiSync(
                                                 } }))
                                             },
                                             sandboxAttachments = it.sandboxAttachments,
+                                            newChatSync = it.newChatSync,
                                         )
                                     }.distinctUntilChanged().collect { outbound.send(it) }
                             }
@@ -385,6 +392,7 @@ internal class WebUiSync(
                         }
                     }
                 }
+                val deletes = WebConversationDeletes(connectionId, session, conversations, conversationLifecycle, peerSync)
                 for (text in incoming) {
                     val command = runCatching {
                         json.decodeFromString(WebSyncCommand.serializer(), text)
@@ -479,8 +487,10 @@ internal class WebUiSync(
                             }
                         }
                         "list_more" -> if (command.tokens == listLimit.value) listLimit.value += DRAWER_PAGE_SIZE
-                        "pin", "conversation_title", "conversation_rename", "conversation_delete" ->
-                            routeConversationMenu(command, session, conversationLifecycle, generation) { event ->
+                        "pin", "conversation_title", "conversation_rename" ->
+                            routeConversationMenu(command, session, conversationLifecycle, generation)
+                        "conversation_delete_preview", "conversation_delete" ->
+                            deletes.handle(command) { event ->
                                 if (connectionJob.isActive) launch { outbound.send(event) }
                             }
                         COMMAND_OPEN -> {
@@ -488,16 +498,25 @@ internal class WebUiSync(
                             session.open(command.conversationId, command.seq)
                         }
                         COMMAND_WATCH -> watched.value = command.messageIds.toSet()
-                        COMMAND_DRAFT -> session.edit(command.text.orEmpty(), command.revision, command.seq)
-                        COMMAND_SEND -> session.send(command.text.orEmpty(), command.seq, command.actionId)
+                        COMMAND_DRAFT -> session.edit(command.text.orEmpty(), command.revision, command.seq, command.takeIf { it.syncEnabled != null })
+                        COMMAND_SEND -> session.send(command.text.orEmpty(), command.seq, command.actionId, command.takeIf { it.syncEnabled != null })
                         COMMAND_CANCEL_WAITING -> session.cancelWaiting(command.seq, command.actionId)
                         COMMAND_STOP -> session.stop(command.seq)
+                        "new_chat_sync" -> session.selectNewChatSync(command.enabled ?: continue, command.device, command.seq, command.actionId)
                         COMMAND_MODEL -> session.selectModel(command.modelId.orEmpty(), command.seq, command.actionId)
                         COMMAND_REMOVE_QUEUED -> session.removeQueued(command.queuedId.orEmpty(), command.seq)
                         COMMAND_SEND_QUEUED -> session.sendQueued(command.seq, command.actionId)
                         "branch_fade", "branch_scroll", "branch_complete" -> acknowledgeBranchReplacement(session, command, connectionId, visiblePath.value)
                         "branch", "delete" -> {
                             if (command.connectionId != connectionId) continue
+                            if (command.type == "delete" &&
+                                command.messageId?.startsWith(com.newoether.agora.util.Constants.COMPACT_MSG_PREFIX) != true &&
+                                !deletes.authorizeBranch(command)
+                            ) {
+                                outbound.send(WebSyncEvent.RowAction(command.conversationId ?: continue, command.seq,
+                                    command.actionId, emptyList(), false))
+                                continue
+                            }
                             launch { session.rowCommand(command, visiblePath.value) { outbound.send(it) } }
                         }
                         "edit", "regenerate", "recompact" -> launch { session.rowCommand(command, visiblePath.value) }

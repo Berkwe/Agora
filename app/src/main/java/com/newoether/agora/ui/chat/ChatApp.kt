@@ -222,7 +222,8 @@ fun ChatApp(
         windowSize.height.toDp().value.coerceAtLeast(1f)
     }
     var bottomBarHeightPx by rememberSaveable { mutableFloatStateOf(0f) }
-    val bottomBarHeight = with(density) { bottomBarHeightPx.toDp() }
+    val barHeight = remember(density) { derivedStateOf { with(density) { bottomBarHeightPx.toDp() } } }
+    val bottomBarHeight by barHeight
     // Shared tools report their lift and message clearance from the same appearance progress.
     var interactionBarHeightPx by remember { mutableFloatStateOf(0f) }
     var messageToolsInsetPx by remember { mutableFloatStateOf(0f) }
@@ -231,31 +232,9 @@ fun ChatApp(
     var drawerProgress by remember { mutableFloatStateOf(0f) }
     // Bottom offset to clear the Settings button in the drawer.
     var settingsButtonTopDp by remember { mutableFloatStateOf(80f) }
-    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // When expanded, the Surface fills the screen and the model-selector capsule sits
-    // at the very bottom. Snackbar must clear: nav bar + IME + Surface outer padding + Box
-    // bottom padding + Row height/margin + a small gap.
-    val bottomInset = maxOf(navBarBottom, imeBottom)
-    SnackbarOffsetEffect(
-        drawerProgress = drawerProgress,
-        isExpanded = isExpanded,
-        bottomBarHeight = bottomBarHeight,
-        settingsButtonTopDp = settingsButtonTopDp,
-        bottomInset = bottomInset,
-        onOffsetChanged = onSnackbarOffsetChanged,
-    )
-    val imeBottomPx = with(density) { imeBottom.roundToPx() }
-    val scrollCoordinator = rememberChatScrollCoordinator(
-        currentConversationId,
-        imeBottomPx,
-    )
-    scrollCoordinator.BindLayoutObservation(
-        currentConversationId = currentConversationId,
-        loadedMessagesConversationId = loadedMessagesConversationId,
-        imeBottomPx = imeBottomPx,
-        density = density,
-    )
+    val ime = WindowInsets.ime
+    val initialImePx = remember(currentConversationId, ime, density) { ime.getBottom(density) }
+    val scrollCoordinator = rememberChatScrollCoordinator(currentConversationId, initialImePx)
     val listState = scrollCoordinator.listState
     val navigation = remember(currentConversationId) { MessageNavigation() }
     val showRail by viewModel.settings.messageNavigation.collectAsState()
@@ -264,7 +243,9 @@ fun ChatApp(
     val isNearAbsoluteBottom = scrollCoordinator.isNearAbsoluteBottom
     val isWithinAbsoluteBottomAttachThreshold =
         scrollCoordinator.isWithinAbsoluteBottomAttachThreshold
-    val imeBottomAnchorState = scrollCoordinator.imeBottomAnchorState
+    val imeAnchorActive by remember(scrollCoordinator) {
+        derivedStateOf { scrollCoordinator.imeBottomAnchorState.active }
+    }
     val streamingTailController = scrollCoordinator.streamingTailController
     val messageLifecycleAppearanceRegistry = scrollCoordinator.messageLifecycleAppearanceRegistry
     val messageHeights = scrollCoordinator.messageHeights
@@ -306,21 +287,6 @@ fun ChatApp(
         onShowLaunchContent = { showLaunchContent = true },
     )
 
-    scrollCoordinator.BindTransitionEffects(
-        currentConversationId = currentConversationId,
-        currentConversation = currentConversation,
-        loadedMessagesConversationId = loadedMessagesConversationId,
-        messages = messagesState,
-        density = density,
-        motionPolicy = motionPolicy,
-        bottomBarHeight = bottomBarHeight,
-        shareSelectionBarSpace = shareSelectionBarSpace,
-        imeBottomPx = imeBottomPx,
-        viewModel = viewModel,
-        haptics = haptics,
-        chatPresented = topLevelPresentation == TopLevelPresentation.CHAT,
-    )
-
     val composerOwnerId = if (isNewChatMode) com.newoether.agora.viewmodel.NEW_CHAT_WORKSPACE_ID else currentConversationId ?: com.newoether.agora.viewmodel.NEW_CHAT_WORKSPACE_ID
     val composerSnapshot by rememberComposerDraftSnapshot(
         ownerId = composerOwnerId,
@@ -336,25 +302,58 @@ fun ChatApp(
     )
 
     val animatedScrollRequest by viewModel.scrollRequests.request.collectAsState()
-    scrollCoordinator.BindRequestEffects(
-        currentConversationId = currentConversationId,
-        isNewChatMode = isNewChatMode,
-        isLoading = isLoading,
-        isStopping = isStopping,
-        isSwitching = isSwitching,
-        conversationSearchActive = conversationSearchActive,
-        shareSelectionActive = shareSelectionActive,
-        regenerationTransition = regenerationTransition,
-        animatedScrollRequest = animatedScrollRequest,
-        messages = messagesState,
-        density = density,
-        motionPolicy = motionPolicy,
-        bottomBarHeight = bottomBarHeight,
-        shareSelectionBarSpace = shareSelectionBarSpace,
-        onRegenerationScrollFinished = viewModel.regenerationTransitions::acknowledgeScroll,
-        onRegenerationTransitionFinished = viewModel.regenerationTransitions::complete,
-        onAnimatedScrollFinished = viewModel.scrollRequests::complete,
-    )
+    ChatViewportEffects(ime, barHeight) { imeBottomPx, measuredBarHeight ->
+        val bottomInset = if (isExpanded) {
+            with(density) { maxOf(imeBottomPx, WindowInsets.navigationBars.getBottom(this)).toDp() }
+        } else 0.dp
+        SnackbarOffsetEffect(
+            drawerProgress = drawerProgress,
+            isExpanded = isExpanded,
+            bottomBarHeight = measuredBarHeight,
+            settingsButtonTopDp = settingsButtonTopDp,
+            bottomInset = bottomInset,
+            onOffsetChanged = onSnackbarOffsetChanged,
+        )
+        scrollCoordinator.BindLayoutObservation(
+            currentConversationId = currentConversationId,
+            loadedMessagesConversationId = loadedMessagesConversationId,
+            imeBottomPx = imeBottomPx,
+            density = density,
+        )
+        scrollCoordinator.BindTransitionEffects(
+            currentConversationId = currentConversationId,
+            currentConversation = currentConversation,
+            loadedMessagesConversationId = loadedMessagesConversationId,
+            messages = messagesState,
+            density = density,
+            motionPolicy = motionPolicy,
+            bottomBarHeight = measuredBarHeight,
+            shareSelectionBarSpace = shareSelectionBarSpace,
+            imeBottomPx = imeBottomPx,
+            viewModel = viewModel,
+            haptics = haptics,
+            chatPresented = topLevelPresentation == TopLevelPresentation.CHAT,
+        )
+        scrollCoordinator.BindRequestEffects(
+            currentConversationId = currentConversationId,
+            isNewChatMode = isNewChatMode,
+            isLoading = isLoading,
+            isStopping = isStopping,
+            isSwitching = isSwitching,
+            conversationSearchActive = conversationSearchActive,
+            shareSelectionActive = shareSelectionActive,
+            regenerationTransition = regenerationTransition,
+            animatedScrollRequest = animatedScrollRequest,
+            messages = messagesState,
+            density = density,
+            motionPolicy = motionPolicy,
+            bottomBarHeight = measuredBarHeight,
+            shareSelectionBarSpace = shareSelectionBarSpace,
+            onRegenerationScrollFinished = viewModel.regenerationTransitions::acknowledgeScroll,
+            onRegenerationTransitionFinished = viewModel.regenerationTransitions::complete,
+            onAnimatedScrollFinished = viewModel.scrollRequests::complete,
+        )
+    }
 
     ChatNavigationEffects(
         drawerState = drawerState,
@@ -373,9 +372,11 @@ fun ChatApp(
         haptics = haptics,
     )
 
+    val sidebarWidthDp by viewModel.settings.sidebarWidthDp.collectAsState()
     CompositionLocalProvider(LocalAgoraHaptics provides haptics) {
     ChatDrawerHost(
         state = drawerState,
+        preferredWidth = sidebarWidthDp.dp,
         drawerEnabled = drawerEnabled,
         motionPolicy = motionPolicy,
         onDrawerProgress = { drawerProgress = it },
@@ -485,7 +486,7 @@ fun ChatApp(
                                         shareSelectionActive ||
                                         !motionPolicy.allowProgrammaticScrollMotion,
                                 programmaticHandoff =
-                                    imeBottomAnchorState.active ||
+                                    imeAnchorActive ||
                                         absoluteBottomScrollPhase.isActive ||
                                         animatedScrollRequest?.conversationId ==
                                             currentConversationId ||
@@ -597,7 +598,7 @@ fun ChatApp(
                                 onMediaClick = { urls, index ->
                                     // Open the viewer on the whole chat, not just the tapped message,
                                     // so a swipe reaches every other image in the conversation.
-                                    val gallery = chatMediaGallery(displayMessagesState.value)
+                                    val gallery = chatMediaGallery(displayMessagesState.value, context.filesDir)
                                     val at = urls.getOrNull(index)?.let { gallery.indexOf(it) } ?: -1
                                     if (at >= 0 && gallery.size > 1) onMediaClick(gallery, at)
                                     else onMediaClick(urls, index)

@@ -5,7 +5,8 @@ import com.newoether.agora.data.local.OrchestrationDao
 
 /**
  * Builds automatic runtime identity and orchestration context injected into the system prompt
- * for orchestration agents and classic subagents. Returns null for ordinary standalone user chats.
+ * for orchestration agents and classic subagents. Returns null for ordinary standalone user chats
+ * when orchestration is disabled.
  */
 class AgentRuntimeContextPromptBuilder(
     private val orchDao: OrchestrationDao,
@@ -13,19 +14,26 @@ class AgentRuntimeContextPromptBuilder(
     private val agentControlStore: AgentControlConfigStore,
     private val isUnlimitedBudgetMode: (rootConversationId: String) -> Boolean,
 ) {
-    suspend fun buildForConversation(conversationId: String): String? {
+    suspend fun buildForConversation(
+        conversationId: String,
+        orchestrationEnabled: Boolean = false,
+    ): String? {
         val orchAgent = orchDao.getAgent(conversationId)
         if (orchAgent != null) {
-            val org = orchDao.getOrg(orchAgent.rootConversationId) ?: return null
+            val org = orchDao.getOrg(orchAgent.rootConversationId) ?: return if (orchestrationEnabled) ORCHESTRATION_ROOT_GUIDE else null
             val unlimited = isUnlimitedBudgetMode(orchAgent.rootConversationId)
             if (orchAgent.depth == 0) {
                 val workerCount = orchDao.countNonRootAgents(orchAgent.rootConversationId)
-                if (workerCount <= 0) return null
+                if (workerCount <= 0) return if (orchestrationEnabled) ORCHESTRATION_ROOT_GUIDE else null
                 val budgetLine = if (unlimited || org.budgetTokens <= 0L) "UNLIMITED" else "${org.spentTokens}/${org.budgetTokens} tokens"
                 return buildString {
                     appendLine("[AGORA ORCHESTRATION ROOT CONTEXT]")
                     appendLine("You are the Root orchestrator (agent_id=${orchAgent.conversationId}, active_subagents=$workerCount, max_depth=${org.maxDepth}, budget_mode=$budgetLine).")
-                    appendLine("You can read any subagent's full chat transcript via orch_inspect_agent(agent_id=..., full_history=true), toggle unlimited mode via orch_budget_mode, and control subagents via orch_agent_configure / orch_agent_rerun / orch_agent_cancel / orch_agent_delete.")
+                    appendLine("You can read any subagent's full chat transcript via orch_inspect_agent(agent_id=..., full_history=true) — pass include_thoughts=true whenever you also want to inspect the model's reasoning/thinking trace (hidden by default) — toggle unlimited mode via orch_budget_mode, and control subagents via orch_agent_configure / orch_agent_rerun / orch_agent_cancel / orch_agent_delete.")
+                    if (orchestrationEnabled) {
+                        appendLine()
+                        append(ORCHESTRATION_ROOT_GUIDE)
+                    }
                 }.trim()
             }
             val parent = orchAgent.parentConversationId?.let { orchDao.getAgent(it) }
@@ -67,8 +75,8 @@ class AgentRuntimeContextPromptBuilder(
             }.trim()
         }
 
-        val chat = chatDao.getConversation(conversationId) ?: return null
-        if (chat.origin == "subagent" || chat.parentConversationId != null) {
+        val chat = chatDao.getConversation(conversationId)
+        if (chat != null && (chat.origin == "subagent" || chat.parentConversationId != null)) {
             return buildString {
                 appendLine("[AGORA SUBAGENT CONTEXT]")
                 appendLine("You are an isolated subagent spawned by a parent agent. You are NOT chatting directly with the end user.")
@@ -79,6 +87,14 @@ class AgentRuntimeContextPromptBuilder(
             }.trim()
         }
 
-        return null
+        return if (orchestrationEnabled) ORCHESTRATION_ROOT_GUIDE else null
+    }
+
+    companion object {
+        internal const val ORCHESTRATION_ROOT_GUIDE =
+            "## Orchestration\n" +
+                "Multi-agent orchestration is enabled. For complex, multi-part, or parallelizable tasks, delegate bounded work to subagents via `orch_spawn` (or `orch_group_create` + `orch_group_spawn` for teams) and track dependencies with `orch_task_create` / `orch_artifact_put`.\n" +
+                "Coordinate via `orch_send_message`, `orch_read_inbox`, and `orch_wait`, and inspect or steer running subagents with `orch_inspect_agent` / `orch_agent_configure` / `orch_agent_cancel`.\n" +
+                "For straightforward single-step requests, answer directly without spawning subagents."
     }
 }

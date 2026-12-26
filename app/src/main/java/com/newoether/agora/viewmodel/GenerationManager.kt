@@ -216,7 +216,7 @@ class GenerationManager(
             onLoadingChange(true)
             // Slot ownership (generating flag / active set) is claimed synchronously by the
             // controller before this coroutine runs — GenerationManager no longer touches it.
-            com.newoether.agora.util.CrashReporter.note("generate provider=${config.providerName}")
+            com.newoether.agora.util.CrashReporter.note("generate")
             output.thinkingPlaceholder = context.getString(R.string.thinking_ellipsis)
             val placeholder = checkNotNull(conversations.getMessage(modelMessageId)) {
                 "Generation placeholder $modelMessageId does not exist"
@@ -414,12 +414,12 @@ class GenerationManager(
                     effectId = "provider-$pass-$providerRequestIndex",
                 )
                 try {
-                    return com.newoether.agora.acp.withAcpToolBridge(provider, conversationId, providerConfig, ctx, toolExecutor) { cfg -> providerPassEffects.execute(
+                    return providerPassEffects.execute(
                         request = ProviderPassExecutionRequest(
                             proposedIdentity = proposedIdentity,
                             provider = provider,
                             messages = messages,
-                            config = cfg,
+                            config = providerConfig,
                             requestTrace = providerRequestTrace,
                         ),
                         callbacks = ProviderPassExecutionCallbacks(
@@ -450,7 +450,7 @@ class GenerationManager(
                                 )
                             },
                         ),
-                    ) }
+                    )
                 } finally {
                     val requestUsage = output.tokenUsageAccumulator.finishRequest()
                     // A request the provider never answered is not counted as usage.

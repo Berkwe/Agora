@@ -781,9 +781,9 @@ default uses the standard whole-row `SettingsItem` toggle with the localized Low
 The normal Chat top bar keeps its title capsule start-anchored after the trailing actions capsule has
 reserved its fixed width. New Chat shows only the menu button inside a `52 dp` circle, without an
 Agora wordmark. Entering New Chat shrinks the existing clip to that circle; leaving it expands the
-same clip to the resolved conversation title. The menu glyph compensates for the unchanged `5 dp`
-start inset of its `44 dp` hit area by shifting `1 dp` left (`1px` in WebUI), aligning its center
-with the visible `52 dp` circle. Its button hit area, circular background and title layout stay unchanged.
+same clip to the resolved conversation title. The leading button, ripple and glyph share the
+circle center. Inset the entire 44 dp button by 4 dp (40 dp in a 48 dp compact circle) and
+compensate in the gap before the title to preserve its origin. WebUI uses the same regular geometry.
 Existing conversations with an unloaded/blank title
 retain the brand fallback. New-chat/brand/conversation-title identity changes Crossfade the title presentation
 over `200 ms` with `FastOutSlowInEasing`. The title content is always measured and laid out against
@@ -1180,9 +1180,14 @@ Each drawer conversation row's browser menu offers `Pin`/`Unpin`, `Generate Titl
 uses the Refresh icon and remains unavailable while selection is loading or disconnected. It routes directly to
 `MessageGenerationController.generateTitle(conversationId, session)`; that existing owner reads title
 preferences, calls the model, persists the result and reports notices to the originating browser.
-Pin, Rename and Delete use `ConversationLifecycleController`, never the repository, so a browser delete
-is the same cross-client transaction as the phone's: refused while a send is admitted, and every client
-still showing the conversation follows the surviving-parent-or-New-Chat selection rule. Rename mirrors `ChatRenameDialog` - the field opens
+Pin, Rename and local conversation deletion use `ConversationLifecycleController`. A local delete
+rechecks that the conversation is still local in the deletion transaction. Shared deletion uses
+the device sync lifecycle and moves the conversation to Shared Trash on both devices for 30 days.
+Before confirming a conversation or branch deletion, the browser requests `conversation_delete_preview`.
+Its single-use receipt binds the socket, selection, conversation, optional message and sharing scope.
+The dialog identifies both devices for shared deletions. Shared branches are removed on both devices
+without trashing the conversation, and Compact removal stays local. A stale receipt requires another
+preview and explicit confirmation. Rename mirrors `ChatRenameDialog` - the field opens
 on the stored title and an untouched Save writes nothing - and delete mirrors `ChatDeleteConfirmDialog`:
 `CONFIRM`, then `PENDING` with a progress action that cannot be dismissed, then `FAILED` offering
 Retry. Only the connection that asked receives that conversation's `conversation_delete` answer, keyed

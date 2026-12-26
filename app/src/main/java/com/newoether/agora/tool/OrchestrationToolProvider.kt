@@ -34,6 +34,7 @@ import kotlinx.serialization.json.put
 class OrchestrationToolProvider(
     private val coordinator: OrchestrationCoordinator,
     private val isSubagentSystemPromptAllowed: () -> Boolean = { true },
+    private val defaultIncludeThoughts: () -> Boolean = { false },
 ) : ToolProvider {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -192,7 +193,7 @@ class OrchestrationToolProvider(
                     mapOf(
                         "agent_id" to ToolProperty("string", "Target agent ID."),
                         "include_live" to ToolProperty("boolean", "Include live streaming state (default true)."),
-                        "include_thoughts" to ToolProperty("boolean", "Include provider reasoning/thoughts (default false)."),
+                        "include_thoughts" to ToolProperty("boolean", "Include provider reasoning/thinking trace on demand (default false unless enabled in Settings; pass true to inspect thinking)."),
                         "include_tools" to ToolProperty("boolean", "Include live/historical tool calls (default true)."),
                         "include_history" to ToolProperty("boolean", "Include persisted history messages (default true)."),
                         "full_history" to ToolProperty("boolean", "Return all persisted chat messages in chronological order without pagination or character truncation (default false)."),
@@ -632,7 +633,7 @@ class OrchestrationToolProvider(
             callerAgentId = callerId,
             targetAgentId = reqStr(args, "agent_id"),
             includeLive = optBool(args, "include_live") ?: true,
-            includeThoughts = optBool(args, "include_thoughts") ?: false,
+            includeThoughts = optBool(args, "include_thoughts") ?: optBool(args, "includeThoughts") ?: defaultIncludeThoughts(),
             includeTools = optBool(args, "include_tools") ?: true,
             includeHistory = optBool(args, "include_history") ?: true,
             fullHistory = optBool(args, "full_history") ?: false,

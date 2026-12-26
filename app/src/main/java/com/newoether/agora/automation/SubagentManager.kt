@@ -312,10 +312,16 @@ class SubagentManager(
             liveMsg?.text?.takeIf(String::isNotBlank)?.let {
                 put("live_text", OrchestrationPolicy.redactSensitive(it).text)
             }
-            if (includeThoughts) {
-                liveMsg?.thoughts?.takeIf(String::isNotBlank)?.let {
-                    put("live_thoughts", OrchestrationPolicy.redactSensitive(it).text)
-                }
+            var hasAnyThoughts = false
+            val rawLiveThoughts = liveMsg?.thoughts?.takeIf(String::isNotBlank)
+                ?: liveMsg?.segments.orEmpty()
+                    .filter { it.type == "thought" && !it.content.isNullOrBlank() }
+                    .mapNotNull { it.content }
+                    .joinToString("\n\n")
+                    .takeIf(String::isNotBlank)
+            if (rawLiveThoughts != null) hasAnyThoughts = true
+            if (includeThoughts && rawLiveThoughts != null) {
+                put("live_thoughts", OrchestrationPolicy.redactSensitive(rawLiveThoughts).text)
             }
             put("message_count", messages.size)
             putJsonArray("messages") {
@@ -329,8 +335,14 @@ class SubagentManager(
                         put("status", msg.status.name)
                         put("timestamp", msg.timestamp)
                         put("text", OrchestrationPolicy.redactSensitive(msg.text).text)
-                        if (includeThoughts && !msg.thoughts.isNullOrBlank()) {
-                            put("thoughts", OrchestrationPolicy.redactSensitive(msg.thoughts!!).text)
+                        val rawMsgThoughts = msg.thoughts?.takeIf(String::isNotBlank)
+                            ?: segs.filter { it.type == "thought" && !it.content.isNullOrBlank() }
+                                .mapNotNull { it.content }
+                                .joinToString("\n\n")
+                                .takeIf(String::isNotBlank)
+                        if (rawMsgThoughts != null) hasAnyThoughts = true
+                        if (includeThoughts && rawMsgThoughts != null) {
+                            put("thoughts", OrchestrationPolicy.redactSensitive(rawMsgThoughts).text)
                         }
                         if (includeTools && segs.isNotEmpty()) {
                             putJsonArray("tool_calls") {
@@ -348,6 +360,8 @@ class SubagentManager(
                     })
                 }
             }
+            put("thoughts_included", includeThoughts)
+            put("has_hidden_thoughts", !includeThoughts && hasAnyThoughts)
         }.toString()
     }
 

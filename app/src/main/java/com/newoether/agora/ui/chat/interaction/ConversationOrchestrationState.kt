@@ -20,8 +20,10 @@ import com.newoether.agora.data.local.OrchestrationTaskDao
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 data class OrchGroupUiModel(
     val group: OrchGroupEntity,
@@ -68,51 +70,54 @@ internal fun observeConversationOrchestration(
     taskDao: OrchestrationTaskDao,
 ): Flow<ConversationOrchestrationSnapshot?> {
     if (conversationId.isNullOrBlank()) return flowOf(null)
-    return orchDao.observeAgent(conversationId).flatMapLatest { selfAgent ->
-        val rootId = selfAgent?.rootConversationId ?: conversationId
-        val coreFlow = combine(
-            orchDao.observeOrg(rootId),
-            orchDao.observeAgents(rootId),
-            orchDao.observeGroups(rootId),
-            orchDao.observeGroupMembersForOrg(rootId),
-            taskDao.observeTasks(rootId),
-        ) { org, agents, groups, members, tasks ->
-            CoreOrchData(org, agents, groups, members, tasks)
-        }
-        val telemetryFlow = combine(
-            taskDao.observeArtifacts(rootId),
-            taskDao.observeResourceLocks(rootId),
-            orchDao.observeRecentMessagesForOrg(rootId, limit = 25),
-            taskDao.observeRecentEvents(rootId, limit = 25),
-        ) { artifacts, locks, messages, events ->
-            TelemetryOrchData(artifacts, locks, messages, events)
-        }
-        combine(coreFlow, telemetryFlow) { core, telemetry ->
-            val org = core.org ?: return@combine null
-            val agentById = core.agents.associateBy { it.conversationId }
-            val memberIdsByGroup = core.members.groupBy({ it.groupId }, { it.agentId })
-            val groupModels = core.groups.map { group ->
-                val resolvedMembers = memberIdsByGroup[group.id].orEmpty().mapNotNull { agentById[it] }
-                OrchGroupUiModel(group = group, members = resolvedMembers)
+    return orchDao.observeAgent(conversationId)
+        .map { it?.rootConversationId ?: conversationId }
+        .distinctUntilChanged()
+        .flatMapLatest { rootId ->
+            val coreFlow = combine(
+                orchDao.observeOrg(rootId),
+                orchDao.observeAgents(rootId),
+                orchDao.observeGroups(rootId),
+                orchDao.observeGroupMembersForOrg(rootId),
+                taskDao.observeTasks(rootId),
+            ) { org, agents, groups, members, tasks ->
+                CoreOrchData(org, agents, groups, members, tasks)
             }
-            val groupedAgentIds = core.members.mapTo(mutableSetOf()) { it.agentId }
-            val ungrouped = core.agents.filter { it.conversationId !in groupedAgentIds }
-            val now = System.currentTimeMillis()
-            val activeLocks = telemetry.locks.filter { it.leaseExpiresAt > now }
-            ConversationOrchestrationSnapshot(
-                rootConversationId = rootId,
-                org = org,
-                agents = core.agents,
-                groups = groupModels,
-                ungroupedAgents = ungrouped,
-                tasks = core.tasks,
-                artifacts = telemetry.artifacts,
-                resourceLocks = activeLocks,
-                recentMessages = telemetry.messages,
-                recentEvents = telemetry.events,
-            ).takeIf { it.hasVisibleActivity }
+            val telemetryFlow = combine(
+                taskDao.observeArtifacts(rootId),
+                taskDao.observeResourceLocks(rootId),
+                orchDao.observeRecentMessagesForOrg(rootId, limit = 25),
+                taskDao.observeRecentEvents(rootId, limit = 25),
+            ) { artifacts, locks, messages, events ->
+                TelemetryOrchData(artifacts, locks, messages, events)
+            }
+            combine(coreFlow, telemetryFlow) { core, telemetry ->
+                val org = core.org ?: return@combine null
+                val agentById = core.agents.associateBy { it.conversationId }
+                val memberIdsByGroup = core.members.groupBy({ it.groupId }, { it.agentId })
+                val groupModels = core.groups.map { group ->
+                    val resolvedMembers = memberIdsByGroup[group.id].orEmpty().mapNotNull { agentById[it] }
+                    OrchGroupUiModel(group = group, members = resolvedMembers)
+                }
+                val groupedAgentIds = core.members.mapTo(mutableSetOf()) { it.agentId }
+                val ungrouped = core.agents.filter { it.conversationId !in groupedAgentIds }
+                val now = System.currentTimeMillis()
+                val activeLocks = telemetry.locks.filter { it.leaseExpiresAt > now }
+                ConversationOrchestrationSnapshot(
+                    rootConversationId = rootId,
+                    org = org,
+                    agents = core.agents,
+                    groups = groupModels,
+                    ungroupedAgents = ungrouped,
+                    tasks = core.tasks,
+                    artifacts = telemetry.artifacts,
+                    resourceLocks = activeLocks,
+                    recentMessages = telemetry.messages,
+                    recentEvents = telemetry.events,
+                ).takeIf { it.hasVisibleActivity }
+            }
         }
-    }
+        .distinctUntilChanged()
 }
 
 private data class CoreOrchData(

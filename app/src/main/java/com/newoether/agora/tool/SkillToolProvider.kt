@@ -119,11 +119,19 @@ class SkillToolProvider(
             arguments.ifBlank { "{}" },
         )
         fun arg(key: String): String = arg(args, key)
+        if (skillManager.blockedNames.isNotEmpty()) {
+            val paths = listOf(arg("name"), arg("new_name")) +
+                (args["names"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull {
+                    (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+                }
+            if (paths.any { it.isNotBlank() && !skillManager.available(it) })
+                return@withContext ToolExecutionResult("Review the library conflict first.", isError = true)
+        }
         ToolExecutionResult(when (BuiltInToolNames.canonical(name)) {
             "skill_list" -> buildJsonObject {
                 put("type", "skill_list")
                 putJsonArray("files") {
-                    skillManager.listFiles().forEach { file ->
+                    skillManager.listFiles().filter { skillManager.available(it.name) }.forEach { file ->
                         add(
                             buildJsonObject {
                                 put("name", file.name)
@@ -145,11 +153,13 @@ class SkillToolProvider(
                     else -> return@withContext ToolExecutionResult("Error: Provide name or names.", isError = true)
                 }
             }
-            "skill_create" -> skillManager.createFile(
-                name = arg("name"),
-                content = arg("content"),
-                description = arg("description"),
-            )
+            "skill_create" -> {
+                val name = arg("name").trim()
+                if (name.isBlank()) {
+                    return@withContext ToolExecutionResult("Error: skill_create requires a non-empty 'name'.", isError = true)
+                }
+                skillManager.createFile(name = name, content = arg("content"), description = arg("description"))
+            }
             "skill_edit" -> {
                 val fileName = arg("name")
                 when (arg("operation").trim().lowercase()) {

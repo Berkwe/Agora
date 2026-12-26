@@ -36,8 +36,8 @@ android {
         applicationId = "com.newoether.agora"
         minSdk = 26
         targetSdk = 36
-        versionCode = 41
-        versionName = "2.3.8"
+        versionCode = 43
+        versionName = "2.4.1"
 
 
         ndk {
@@ -47,7 +47,7 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++17"
-                arguments += listOf("-DANDROID_STL=c++_shared", "-DGGML_CPU_KLEIDIAI=OFF")
+                arguments += listOf("-DANDROID_STL=c++_shared")
                 targets += listOf("agora_llama", "agora_proot")
             }
         }
@@ -77,7 +77,7 @@ android {
         release {
             signingConfig = releaseSigning
             // R8 shrinks and optimizes release code; keep rules live in proguard-rules.pro.
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -217,6 +217,7 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
+    implementation("com.google.zxing:core:3.5.3")
     implementation(libs.okhttp)
     implementation(libs.material.color.utilities)
     implementation(libs.lottie.compose)

@@ -162,7 +162,7 @@ class AgentPolicyAndThinkingTest {
 
         val overrideCtx = baseCtx.copy(
             thinkingLevelOverride = "high",
-            permissionProfile = AgentPermissionProfile.FULL_ACCESS, // must be clamped to parent's ASK_ON_WRITE
+            permissionProfile = AgentPermissionProfile.FULL_ACCESS, // parent-validated override takes precedence
             mcpAccessPolicy = AgentMcpPolicy.DISABLED,
         )
 
@@ -176,7 +176,7 @@ class AgentPolicyAndThinkingTest {
         assertTrue(applied.config.thinkingEnabled)
         assertEquals("high", applied.config.thinkingLevel)
         assertEquals("high", applied.automaticCompact.generationConfig.thinkingLevel)
-        assertEquals(AgentPermissionProfile.ASK_ON_WRITE, applied.context.permissionProfile)
+        assertEquals(AgentPermissionProfile.FULL_ACCESS, applied.context.permissionProfile)
         assertFalse(applied.context.mcpToolsEnabled)
     }
 
