@@ -131,7 +131,7 @@ class AntigravityModeTest {
     fun `turn summary and agent message folding classify thinking, tools, and orchestration envelopes`() {
         val segments = listOf(
             MessageSegment(type = "thought", content = "Analyzing layout"),
-            MessageSegment(type = "tool", toolName = "file_read", toolState = ToolExecutionStates.COMPLETED),
+            MessageSegment(type = "tool", toolName = "file_read", toolState = ToolExecutionStates.SUCCEEDED),
             MessageSegment(type = "tool", toolName = "shell_exec", toolState = ToolExecutionStates.RUNNING),
         )
         val summary = summarizeAntigravityTurn(segments, legacyThoughts = null)

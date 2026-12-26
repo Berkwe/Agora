@@ -69,7 +69,7 @@ internal fun summarizeAntigravityTurn(
     val hasThoughts = !legacyThoughts.isNullOrBlank() ||
         segments.any { it.type == "thought" && !it.content.isNullOrBlank() }
     val runningTool = toolSegments.lastOrNull {
-        it.toolState == ToolExecutionStates.RUNNING || it.toolState == ToolExecutionStates.PENDING
+        it.toolState == ToolExecutionStates.RUNNING || it.toolState == ToolExecutionStates.CALLING
     }
     val lastNonEmpty = segments.lastOrNull {
         it.type == "tool" || !it.content.isNullOrBlank()

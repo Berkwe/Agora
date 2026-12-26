@@ -168,9 +168,7 @@ internal fun AntigravityMissionCard(
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable(conversationId) { mutableStateOf(true) }
-    var sheetState by remember(orchSnapshot?.rootConversationId) {
-        mutableStateOf<OrchestrationSheetTarget?>(null)
-    }
+    var showOrchSheet by remember(orchSnapshot?.rootConversationId) { mutableStateOf(false) }
 
     val targetProgress by animateFloatAsState(
         targetValue = mission.progressFraction,
@@ -255,7 +253,7 @@ internal fun AntigravityMissionCard(
                             },
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable { sheetState = OrchestrationSheetTarget(initialTab = 0) }
+                                .clickable { showOrchSheet = true }
                                 .testTag("antigravity-agents-chip"),
                         ) {
                             Row(
@@ -338,16 +336,16 @@ internal fun AntigravityMissionCard(
     }
 
     val context = LocalContext.current
-    sheetState?.let { target ->
+    if (showOrchSheet) {
         orchSnapshot?.let { current ->
             ConversationOrchestrationSheet(
                 snapshot = current,
                 currentConversationId = conversationId,
-                initialTab = target.initialTab,
-                highlightGroupId = target.highlightGroupId,
-                onDismiss = { sheetState = null },
+                initialTab = 0,
+                highlightGroupId = null,
+                onDismiss = { showOrchSheet = false },
                 onSelectAgent = { id ->
-                    sheetState = null
+                    showOrchSheet = false
                     onSelectConversation(id)
                 },
                 onToggleEstop = {
@@ -393,7 +391,7 @@ internal fun AntigravityMissionCard(
                 },
                 onDeleteOrg = {
                     val container = (context.applicationContext as? AgoraApplication)?.requireContainer()
-                    sheetState = null
+                    showOrchSheet = false
                     if (conversationId != current.rootConversationId) {
                         onSelectConversation(current.rootConversationId)
                     }
