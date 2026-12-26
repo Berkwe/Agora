@@ -417,43 +417,37 @@ class AppContainer(
             isUnlimitedBudgetMode = { orchestrationSettings.unlimitedBudgetMode.value },
             enqueueRuntimeMessage = { agentId, text, _ ->
                 runCatching {
-                    if (chatRuntime.enqueueIncomingIfBusy(agentId, text)) return@runCatching true
-                    val modelId = conversationRepository.getConversation(agentId)?.modelId
-                        ?: settingsRepository.selectedModel.value
                     val agent = database.orchestrationDao().getAgent(agentId)
                     val org = agent?.let { database.orchestrationDao().getOrg(it.rootConversationId) }
-                    val agentCtx = if (agent != null && org != null) {
-                        com.newoether.agora.viewmodel.GenerationContext(
-                            conversationId = agentId,
-                            subagentToolsEnabled = agent.canSpawn,
-                            subagentModelIds = settingsRepository.subagentEnabledModels.value?.toList(),
-                            orchestrationRootId = org.rootConversationId,
-                            orchestrationDepth = agent.depth,
-                            orchestrationMaxDepth = org.maxDepth,
-                            orchestrationCanSpawn = agent.canSpawn,
-                            orchestrationCanInspectPeers = agent.canInspectPeers,
-                            orchestrationCanSteerDescendants = agent.canSteerDescendants,
-                            orchestrationWritablePathPrefixes = com.newoether.agora.orchestration.OrchestrationPolicy
-                                .decodeStringList(agent.writablePathPrefixesJson),
-                            thinkingLevelOverride = orchestrationCoordinator.agentControlStore.get(agentId)?.thinkingLevel,
-                            permissionProfile = orchestrationCoordinator.agentControlStore.get(agentId)?.permissionProfile
-                                ?: settingsRepository.agentPolicies.effectiveSubagentPermissionProfile(),
-                            disabledToolGroups = orchestrationCoordinator.agentControlStore.get(agentId)?.disabledToolGroups.orEmpty(),
-                            mcpAccessPolicy = orchestrationCoordinator.agentControlStore.get(agentId)?.mcpAccessPolicy
-                                ?: settingsRepository.agentPolicies.effectiveSubagentMcpPolicy(),
-                            mcpToolsEnabled = settingsRepository.mcpToolsEnabled.value &&
-                                (orchestrationCoordinator.agentControlStore.get(agentId)?.mcpAccessPolicy?.enabled
-                                    ?: settingsRepository.agentPolicies.effectiveSubagentMcpPolicy().enabled),
-                        )
-                    } else null
+                    val control = orchestrationCoordinator.agentControlStore.get(agentId)
+                    val snapshotOverlay: ((com.newoether.agora.viewmodel.GenerationAdmissionSnapshot) -> com.newoether.agora.viewmodel.GenerationAdmissionSnapshot)? =
+                        if (agent != null && org != null) {
+                            { captured ->
+                                com.newoether.agora.automation.applyOrchestrationRuntimeOverlay(
+                                    captured = captured,
+                                    agent = agent,
+                                    org = org,
+                                    control = control,
+                                    rootPermissionProfile = settingsRepository.agentPolicies.agentPermissionProfile.value,
+                                    globalMcpToolsEnabled = settingsRepository.mcpToolsEnabled.value,
+                                    defaultSubagentMcpPolicy = settingsRepository.agentPolicies.effectiveSubagentMcpPolicy(),
+                                    subagentModelIds = settingsRepository.subagentEnabledModels.value?.toList(),
+                                )
+                            }
+                        } else null
+                    if (chatRuntime.enqueueIncomingIfBusy(agentId, text, transformSnapshot = snapshotOverlay)) {
+                        return@runCatching true
+                    }
+                    val modelId = conversationRepository.getConversation(agentId)?.modelId
+                        ?: settingsRepository.selectedModel.value
                     val res = automationExecutionGate.withExecution {
                         conversationExecutionCoordinator.withAutomationConversationLock(agentId) {
-                            taskExecutionEngine.runOnceWithAutomationGuardsHeld(
+                            taskExecutionEngine.runOnceWithSnapshotTransform(
                                 conversationId = agentId,
                                 userText = text,
                                 modelId = modelId,
                                 requestKind = "orchestration",
-                                contextOverride = agentCtx,
+                                snapshotTransform = snapshotOverlay,
                             )
                         }
                     }

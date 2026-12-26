@@ -136,6 +136,7 @@ class ChatRuntime(
         conversationId: String,
         text: String,
         source: MessageSource = MessageSource(MessageSource.Kind.ORCHESTRATION),
+        transformSnapshot: ((GenerationAdmissionSnapshot) -> GenerationAdmissionSnapshot)? = null,
     ): Boolean {
         val state = registry.get(conversationId) ?: return false
         if (!state.generating.value && !registry.isActive(conversationId)) return false
@@ -144,7 +145,8 @@ class ChatRuntime(
         if (modelId.isBlank()) return false
         val queuedId = UUID.randomUUID().toString()
         val runId = UUID.randomUUID().toString()
-        val snapshot = requestBuilder.captureAdmissionSnapshot(conversationId, runId, modelId)
+        val captured = requestBuilder.captureAdmissionSnapshot(conversationId, runId, modelId)
+        val snapshot = transformSnapshot?.invoke(captured) ?: captured
         val queued = QueuedSend(
             id = queuedId,
             text = text,

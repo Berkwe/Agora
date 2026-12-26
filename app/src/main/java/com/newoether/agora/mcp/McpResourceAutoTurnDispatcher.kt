@@ -5,7 +5,6 @@ import com.newoether.agora.automation.ConversationExecutionCoordinator
 import com.newoether.agora.automation.TaskExecutionEngine
 import com.newoether.agora.data.repository.ConversationRepository
 import com.newoether.agora.data.repository.SettingsRepository
-import com.newoether.agora.viewmodel.GenerationContext
 
 /**
  * Dispatches automatic agent turns when a subscribed MCP resource changes and `autoAgentTurn`
@@ -28,12 +27,6 @@ class McpResourceAutoTurnDispatcher(
             ?: settings.selectedModel.value
         val prompt = buildEventPrompt(event)
         if (runCatching { enqueueIfBusy(targetId, prompt) }.getOrDefault(false)) return
-        val contextOverride = GenerationContext(
-            conversationId = targetId,
-            mcpToolsEnabled = settings.mcpToolsEnabled.value,
-            subagentToolsEnabled = settings.subagentToolsEnabled.value,
-            subagentModelIds = settings.subagentEnabledModels.value?.toList(),
-        )
         gate.withExecution {
             coordinator.withAutomationConversationLock(targetId) {
                 conversations.recoverConversationRuntime(targetId)
@@ -42,7 +35,7 @@ class McpResourceAutoTurnDispatcher(
                     userText = prompt,
                     modelId = modelId,
                     requestKind = "mcp_event",
-                    contextOverride = contextOverride,
+                    contextOverride = null,
                 )
             }
         }

@@ -267,7 +267,22 @@ class TaskExecutionEngine(
                 requestKind = requestKind,
                 source = source,
                 contextOverride = contextOverride,
+                snapshotTransform = null,
             )
+        }
+    }
+
+    /** Runs one turn while transforming the captured admission snapshot in place. */
+    internal suspend fun runOnceWithSnapshotTransform(
+        conversationId: String,
+        userText: String,
+        modelId: String? = null,
+        requestKind: String = "orchestration",
+        snapshotTransform: ((com.newoether.agora.viewmodel.GenerationAdmissionSnapshot) -> com.newoether.agora.viewmodel.GenerationAdmissionSnapshot)? = null,
+    ): Result = executionCoordinator.withGenerationAdmission(conversationId) {
+        settings.awaitInitialLoad()
+        automationWakeLockOwner.whileHeld(settings.automationWakeLockEnabled.value) {
+            runOnceLocked(conversationId, userText, modelId, null, false, { true }, requestKind, null, null, snapshotTransform)
         }
     }
 
@@ -281,6 +296,7 @@ class TaskExecutionEngine(
         requestKind: String,
         source: MessageSource?,
         contextOverride: com.newoether.agora.viewmodel.GenerationContext?,
+        snapshotTransform: ((com.newoether.agora.viewmodel.GenerationAdmissionSnapshot) -> com.newoether.agora.viewmodel.GenerationAdmissionSnapshot)?,
     ): Result {
         require(requestKind.isNotBlank())
         settings.awaitInitialLoad()
@@ -299,7 +315,9 @@ class TaskExecutionEngine(
         // conversation lease still spans the whole generation and the Result reflects what
         // actually happened rather than merely "the send was accepted".
         val bridge = currentForegroundSendBridge()
-        if (bridge != null && requestKind != "subagent") {
+        if (bridge != null && requestKind != "subagent" && requestKind != "orchestration" &&
+            contextOverride == null && snapshotTransform == null
+        ) {
             when (
                 val outcome = bridge(
                     conversationId,
@@ -364,12 +382,13 @@ class TaskExecutionEngine(
                     )
                 },
             )
-            val generationSnapshot = applyTaskContextOverrides(
+            val baseSnapshot = applyTaskContextOverrides(
                 captured = captured,
                 conversationId = conversationId,
                 contextOverride = contextOverride,
                 foregroundServiceManagedExternally = foregroundServiceManagedExternally,
             )
+            val generationSnapshot = snapshotTransform?.invoke(baseSnapshot) ?: baseSnapshot
             val fixedTokenCost = generationManager.fixedContextTokenCost(
                 generationSnapshot.config,
                 generationSnapshot.context,

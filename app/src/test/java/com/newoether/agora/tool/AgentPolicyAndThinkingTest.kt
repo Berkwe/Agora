@@ -1,13 +1,18 @@
 package com.newoether.agora.tool
 
+import com.newoether.agora.automation.applyOrchestrationRuntimeOverlay
 import com.newoether.agora.automation.applyTaskContextOverrides
 import com.newoether.agora.data.DEFAULT_SUBAGENT_MCP_ENABLED
+import com.newoether.agora.data.ShellDeviceConfig
 import com.newoether.agora.data.buildMainAgentMcpPolicy
 import com.newoether.agora.data.buildSubagentMcpPolicy
+import com.newoether.agora.data.local.OrchAgentEntity
+import com.newoether.agora.data.local.OrchOrgEntity
 import com.newoether.agora.model.AgentMcpPolicy
 import com.newoether.agora.model.AgentPermissionProfile
 import com.newoether.agora.model.McpPolicyAction
 import com.newoether.agora.model.MessageSource
+import com.newoether.agora.orchestration.AgentControlOverride
 import com.newoether.agora.ui.chat.message.parseOrchestrationEnvelope
 import com.newoether.agora.viewmodel.AutomaticCompactConfig
 import com.newoether.agora.viewmodel.CompactRequest
@@ -193,5 +198,205 @@ class AgentPolicyAndThinkingTest {
         val apiText = automaticMessageApiText(MessageSource.ORCHESTRATION, raw)
         assertTrue(apiText.startsWith("<agent_channel>"))
         assertTrue(apiText.contains("3f53feed-5213-4c82-892d-63e4adbb3ea9"))
+    }
+
+    private fun testAdmissionSnapshot(
+        conversationId: String,
+        context: GenerationContext,
+    ): GenerationAdmissionSnapshot {
+        val baseConfig = GenerationConfig(
+            providerName = "openai",
+            modelId = "o3",
+            apiKey = "test-key",
+            effectiveSystemPrompt = null,
+            codeExecutionEnabled = false,
+            googleSearchEnabled = false,
+            baseUrl = null,
+            thinkingEnabled = false,
+            thinkingLevel = "low",
+        )
+        return GenerationAdmissionSnapshot(
+            conversationId = conversationId,
+            runId = "run-orch-1",
+            selectedModelId = "openai:o3",
+            config = baseConfig,
+            context = context,
+            providerInstances = mapOf("openai" to mockk(relaxed = true)),
+            automaticCompact = AutomaticCompactConfig(
+                enabled = false,
+                thresholdPercent = 80,
+                request = CompactRequest(model = "openai:o3", prompt = "", retainLogicalMessages = 4),
+                providerName = "openai",
+                apiKey = "test-key",
+                baseUrl = null,
+                responsesApiEnabled = true,
+                provider = null,
+                configured = true,
+                generationConfig = baseConfig,
+                providerInstances = emptyMap(),
+                generationContext = context,
+                mainModelId = baseConfig.modelId,
+            ),
+            titleGenerationEnabled = false,
+        )
+    }
+
+    @Test
+    fun orchestrationRuntimeOverlayPreservesShellCapabilitiesAndAuthorizesShellExecOnWake() {
+        val sshServer = ShellDeviceConfig(name = "kali", type = "ssh", sshHost = "10.0.0.5")
+        val captured = testAdmissionSnapshot(
+            conversationId = "worker-kuzey",
+            context = GenerationContext(
+                conversationId = "worker-kuzey",
+                shellEnabled = true,
+                shellDevices = listOf(sshServer),
+                sandboxEnabled = true,
+                webSearchEnabled = true,
+                // Simulate subagentPermissionProfile defaulting to READ_ONLY in Settings while Root has FULL_ACCESS.
+                permissionProfile = AgentPermissionProfile.READ_ONLY,
+                disabledToolGroups = emptySet(),
+            ),
+        )
+        val org = OrchOrgEntity(rootConversationId = "root-1", maxDepth = 3, createdAt = 1L, updatedAt = 1L)
+        val worker = OrchAgentEntity(
+            conversationId = "worker-kuzey",
+            rootConversationId = "root-1",
+            parentConversationId = "root-1",
+            name = "Kuzey",
+            role = "worker",
+            depth = 1,
+            canSpawn = false,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+
+        // Worker wakes up with control=null (or permissionProfile=null) and empty disabledToolGroups.
+        val overlaid = applyOrchestrationRuntimeOverlay(
+            captured = captured,
+            agent = worker,
+            org = org,
+            control = AgentControlOverride(permissionProfile = null, disabledToolGroups = emptySet()),
+            rootPermissionProfile = AgentPermissionProfile.FULL_ACCESS,
+            globalMcpToolsEnabled = true,
+            defaultSubagentMcpPolicy = AgentMcpPolicy.DISABLED,
+            subagentModelIds = listOf("openai:o3"),
+        )
+
+        assertTrue("shellEnabled must survive orchestration wake", overlaid.context.shellEnabled)
+        assertEquals(listOf(sshServer), overlaid.context.shellDevices)
+        assertTrue("sandboxEnabled must survive orchestration wake", overlaid.context.sandboxEnabled)
+        assertTrue("webSearchEnabled must survive orchestration wake", overlaid.context.webSearchEnabled)
+        assertEquals(AgentPermissionProfile.FULL_ACCESS, overlaid.context.permissionProfile)
+        assertEquals("root-1", overlaid.context.orchestrationRootId)
+        assertEquals(1, overlaid.context.orchestrationDepth)
+
+        val shellDefs = ShellToolDefinitions.build(overlaid.context).map { it.function.name }.toSet()
+        assertTrue("shell_exec must be authorized on provider pass after orchestration wake", "shell_exec" in shellDefs)
+        assertTrue("shell_list must be authorized on provider pass after orchestration wake", "shell_list" in shellDefs)
+    }
+
+    @Test
+    fun orchestrationRuntimeOverlayHonorsExplicitReadOnlyAndRootReadOnlyCeiling() {
+        val captured = testAdmissionSnapshot(
+            conversationId = "worker-bora",
+            context = GenerationContext(
+                conversationId = "worker-bora",
+                shellEnabled = true,
+                sandboxEnabled = true,
+                permissionProfile = AgentPermissionProfile.FULL_ACCESS,
+            ),
+        )
+        val org = OrchOrgEntity(rootConversationId = "root-1", maxDepth = 3, createdAt = 1L, updatedAt = 1L)
+        val worker = OrchAgentEntity(
+            conversationId = "worker-bora",
+            rootConversationId = "root-1",
+            parentConversationId = "root-1",
+            name = "Bora",
+            role = "worker",
+            depth = 1,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+
+        val explicitReadOnly = applyOrchestrationRuntimeOverlay(
+            captured = captured,
+            agent = worker,
+            org = org,
+            control = AgentControlOverride(permissionProfile = AgentPermissionProfile.READ_ONLY),
+            rootPermissionProfile = AgentPermissionProfile.FULL_ACCESS,
+            globalMcpToolsEnabled = false,
+            defaultSubagentMcpPolicy = AgentMcpPolicy.DISABLED,
+            subagentModelIds = null,
+        )
+        assertEquals(AgentPermissionProfile.READ_ONLY, explicitReadOnly.context.permissionProfile)
+        assertFalse(
+            "explicit READ_ONLY must still block shell_exec",
+            "shell_exec" in ShellToolDefinitions.build(explicitReadOnly.context).map { it.function.name },
+        )
+
+        val inheritedRootReadOnly = applyOrchestrationRuntimeOverlay(
+            captured = captured,
+            agent = worker,
+            org = org,
+            control = null,
+            rootPermissionProfile = AgentPermissionProfile.READ_ONLY,
+            globalMcpToolsEnabled = false,
+            defaultSubagentMcpPolicy = AgentMcpPolicy.DISABLED,
+            subagentModelIds = null,
+        )
+        assertEquals(AgentPermissionProfile.READ_ONLY, inheritedRootReadOnly.context.permissionProfile)
+    }
+
+    @Test
+    fun orchestrationRuntimeOverlayPreservesRootCapabilitiesWhenRootWakes() {
+        val sshServer = ShellDeviceConfig(name = "kali", type = "ssh", sshHost = "10.0.0.5")
+        val rootMcp = AgentMcpPolicy(enabled = true)
+        val captured = testAdmissionSnapshot(
+            conversationId = "root-1",
+            context = GenerationContext(
+                conversationId = "root-1",
+                shellEnabled = true,
+                shellDevices = listOf(sshServer),
+                sandboxEnabled = true,
+                subagentToolsEnabled = true,
+                accessPastConversations = true,
+                mcpToolsEnabled = true,
+                mcpAccessPolicy = rootMcp,
+                permissionProfile = AgentPermissionProfile.FULL_ACCESS,
+            ),
+        )
+        val org = OrchOrgEntity(rootConversationId = "root-1", maxDepth = 3, createdAt = 1L, updatedAt = 1L)
+        val root = OrchAgentEntity(
+            conversationId = "root-1",
+            rootConversationId = "root-1",
+            parentConversationId = null,
+            name = "Root",
+            role = "root",
+            depth = 0,
+            canSpawn = true,
+            canInspectPeers = true,
+            canSteerDescendants = true,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+
+        val overlaid = applyOrchestrationRuntimeOverlay(
+            captured = captured,
+            agent = root,
+            org = org,
+            control = null,
+            rootPermissionProfile = AgentPermissionProfile.FULL_ACCESS,
+            globalMcpToolsEnabled = true,
+            defaultSubagentMcpPolicy = AgentMcpPolicy.DISABLED,
+            subagentModelIds = listOf("openai:o3"),
+        )
+
+        assertTrue(overlaid.context.shellEnabled)
+        assertEquals(listOf(sshServer), overlaid.context.shellDevices)
+        assertTrue(overlaid.context.subagentToolsEnabled)
+        assertTrue(overlaid.context.accessPastConversations)
+        assertTrue(overlaid.context.mcpToolsEnabled)
+        assertEquals(rootMcp, overlaid.context.mcpAccessPolicy)
+        assertEquals(AgentPermissionProfile.FULL_ACCESS, overlaid.context.permissionProfile)
     }
 }
