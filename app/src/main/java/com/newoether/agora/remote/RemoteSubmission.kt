@@ -45,7 +45,7 @@ internal class RemoteSubmission(
         }
         val selected = selectionEpoch()
         val attempt = RemoteAttempt(UUID.randomUUID().toString(), text, RemoteDelivery.SUBMITTING,
-            accessKey = snapshot.attemptAccessKey,
+            accessKey = snapshot.attemptAccessKey, scrollSelection = selected,
             receiptKind = if (snapshot.selectedAdapter.family == "claude" && !snapshot.isDraft) "submitted_observed" else "")
         mutableState.value = snapshot.copy(attempts = snapshot.attempts + (owner to attempt))
         scope.launch {
@@ -56,12 +56,15 @@ internal class RemoteSubmission(
                 uploadComplete = true
                 if (!sameSource(snapshot, client)) throw FiloInputException()
                 var acceptedTurnId: String?
-                var sendReceipt: RemoteSendReceipt? = null
+                val sendReceipt: RemoteSendReceipt?
                 val startsTurn = snapshot.selectedAdapter.id == "codex-desktop" && (snapshot.isDraft || snapshot.capabilities.idleSend && snapshot.runtime?.isRunning != true)
                 if (snapshot.isDraft) {
                     val settings = snapshot.settingsModel?.let {
                         RemoteSettings(it.id, snapshot.selectedEffort, snapshot.selectedServiceTier,
-                            updateServiceTier = it.serviceTiers != null)
+                            updateServiceTier = it.serviceTiers != null,
+                            composer = snapshot.draftSettings.composer?.takeIf { patch ->
+                                patch.expectedModel == it.id && snapshot.nativeComposer != null
+                            })
                     }
                     val permission = snapshot.draftPermission?.takeIf { it.first == owner }?.second
                     val created = client.create(text, attempt.clientId, uploads.map { it.id },
@@ -72,6 +75,7 @@ internal class RemoteSubmission(
                         require(access.nativeScopeId == snapshot.selectedAdapter.nativeScopeId &&
                             access.canonicalSessionRef.isNotBlank())
                     }
+                    sendReceipt = created.creationReceipt
                     acceptedTurnId = created.acceptedTurnId
                     val createdState = snapshot.copy(session = created, draftSessionId = null)
                     val key = snapshot.sessionKey(created.id)
@@ -85,10 +89,8 @@ internal class RemoteSubmission(
                     }
                 } else {
                     // Navigation never transfers an admitted write to a different native route.
-                    if (snapshot.selectedAdapter.family == "claude" || snapshot.selectedAdapter.id == "codex-desktop") {
-                        sendReceipt = client.sendReceipt(snapshot.session!!.id, text, attempt.clientId, uploads.map { it.id })
-                        acceptedTurnId = sendReceipt.turnId.takeIf { it.isNotBlank() }
-                    } else acceptedTurnId = client.send(snapshot.session!!.id, text, attempt.clientId, uploads.map { it.id })
+                    sendReceipt = client.sendReceipt(snapshot.session!!.id, text, attempt.clientId, uploads.map { it.id })
+                    acceptedTurnId = sendReceipt.turnId.takeIf { it.isNotBlank() }
                 }
                 if (!sameSource(snapshot, client)) return@launch
                 val current = mutableState.value.attempts[owner]
@@ -97,13 +99,13 @@ internal class RemoteSubmission(
                         (owner to current.copy(delivery = if (sendReceipt?.state == "unconfirmed") RemoteDelivery.UNKNOWN else RemoteDelivery.ACCEPTED,
                             turnId = acceptedTurnId, receiptKind = if (startsTurn && !acceptedTurnId.isNullOrBlank()) "started" else sendReceipt?.kind.orEmpty())))
                     confirm(owner, attempt, sendReceipt?.let { listOf(RemoteInputReceipt(it.clientId, it.turnId, it.messageId, it.kind, it.state)) }.orEmpty())
-                    if (startsTurn && !snapshot.isDraft && selected == selectionEpoch() && mutableState.value.owner == owner) refresh()
+                    if ((startsTurn || sendReceipt?.state == "submitted") && !snapshot.isDraft && selected == selectionEpoch() && mutableState.value.owner == owner) refresh()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 val rejected = !uploadComplete || error is FiloInputException ||
                     error is FiloHttpException && error.status in setOf(400, 401, 403, 404, 409, 413, 415, 429)
-                if (!rejected && !snapshot.isDraft && snapshot.selectedAdapter.id == "codex-desktop" &&
+                if (!rejected && !snapshot.isDraft && !snapshot.selectedAdapter.legacy && snapshot.verifiedSessionAccess &&
                     selected == selectionEpoch() && sameSource(snapshot, client) && mutableState.value.owner == owner) {
                     // A transport failure can follow a committed turn. Check the latest native
                     // receipt once without ever sending the input again.
@@ -145,42 +147,60 @@ internal class RemoteSubmission(
     fun confirm(owner: String, attempt: RemoteAttempt, receipts: List<RemoteInputReceipt> = emptyList()) {
         val snapshot = mutableState.value
         val current = snapshot.attempts[owner]?.takeIf { it.clientId == attempt.clientId } ?: return
-        if (current.delivery == RemoteDelivery.DELIVERED || snapshot.owner != owner ||
-            current.accessKey != snapshot.confirmationPath) return
+        if (snapshot.owner != owner || current.accessKey != snapshot.confirmationPath) return
+        val settled = current.delivery == RemoteDelivery.DELIVERED
+        if (settled && current.scrollSelection == null) return
         val observation = receipts.firstOrNull { it.clientId == current.clientId && it.kind == "submitted_observed" }
-        if (observation != null && observation.state == "submitted") {
-            // The Claude native queue took the prompt exactly like pressing Enter
-            // in the terminal, so it is delivered; run the observed-path cleanup.
-            snapshot.attachments[owner].orEmpty().forEach { attachmentStore?.remove(it) }
-            mutableState.value = snapshot.copy(attachments = snapshot.attachments - owner,
-                drafts = if (snapshot.drafts[owner] == attempt.text) snapshot.drafts - owner else snapshot.drafts,
-                attempts = snapshot.attempts + (owner to current.copy(delivery = RemoteDelivery.DELIVERED,
-                    receiptKind = observation.kind)))
-            val queuedTarget = snapshot.messageGroups.lastOrNull()?.stub?.id
-            if (queuedTarget != null) scrollRequests.requestAbsoluteBottomAfter(owner, queuedTarget)
-            return
-        }
-        if (observation != null && observation.state != "observed") {
-            val delivery = when {
-                observation.state == "rejected" -> RemoteDelivery.REJECTED
-                else -> RemoteDelivery.UNKNOWN
-            }
+        if (observation != null && observation.state !in setOf("submitted", "observed")) {
+            if (settled) return
+            val delivery = if (observation.state == "rejected") RemoteDelivery.REJECTED else RemoteDelivery.UNKNOWN
             mutableState.value = snapshot.copy(attempts = snapshot.attempts +
                 (owner to current.copy(delivery = delivery, receiptKind = observation.kind)))
             return
         }
-        val message = snapshot.nodes.firstOrNull { it.role == "user" && (it.clientId == attempt.clientId ||
-            current.receiptKind == "started" && it.clientId.isNullOrBlank() && it.turnId == current.turnId) &&
-            (current.turnId == null || current.turnId == it.turnId) }
         val receipt = receipts.firstOrNull { it.clientId == current.clientId &&
             (it.kind == "submitted_observed" && it.state == "observed" && (it.turnId.isNotBlank() || it.messageId.isNotBlank()) ||
                 it.kind == "" && it.turnId.isNotBlank() && it.messageId.isNotBlank() && (current.turnId == null || current.turnId == it.turnId)) }
-        if (message == null && receipt == null) return
-        snapshot.attachments[owner].orEmpty().forEach { attachmentStore?.remove(it) }
-        mutableState.value = snapshot.copy(attachments = snapshot.attachments - owner,
-            drafts = if (snapshot.drafts[owner] == attempt.text) snapshot.drafts - owner else snapshot.drafts,
-            attempts = snapshot.attempts + (owner to current.copy(delivery = RemoteDelivery.DELIVERED, receiptKind = receipt?.kind ?: current.receiptKind)))
-        val target = message?.let { it.nativeId ?: it.id } ?: snapshot.messageGroups.lastOrNull()?.stub?.id
+        val turn = receipt?.turnId?.takeIf { it.isNotBlank() } ?: current.turnId
+        val messageId = receipt?.messageId?.takeIf { it.isNotBlank() } ?: current.observedMessageId
+        val message = snapshot.nodes.firstOrNull { node ->
+            node.role == "user" && (turn == null || turn == node.turnId) &&
+                (node.clientId == current.clientId || node.clientId.isNullOrBlank() && current.receiptKind == "started" && turn != null)
+        }
+        if (!settled && message == null && receipt == null && observation?.state != "submitted") return
+
+        // Queue admission clears the composer. Only a matching projected row can start
+        // send motion. Its display key can differ from both the native and packet IDs.
+        val delivered = current.copy(delivery = RemoteDelivery.DELIVERED,
+            receiptKind = receipt?.kind ?: observation?.kind ?: current.receiptKind,
+            turnId = turn, observedMessageId = messageId)
+        val onScreen = visible() && current.scrollSelection == selectionEpoch()
+        val target = if (onScreen) snapshot.entranceTarget(delivered, message) else null
+        val next = if (onScreen && target == null) delivered else delivered.copy(scrollSelection = null)
+        if (!settled) snapshot.attachments[owner].orEmpty().forEach { attachmentStore?.remove(it) }
+        if (next != current) mutableState.value = snapshot.copy(
+            attachments = if (settled) snapshot.attachments else snapshot.attachments - owner,
+            drafts = if (!settled && snapshot.drafts[owner] == current.text) snapshot.drafts - owner else snapshot.drafts,
+            attempts = snapshot.attempts + (owner to next))
         if (target != null) scrollRequests.requestAbsoluteBottomAfter(owner, target)
+    }
+
+    private fun RemoteState.entranceTarget(attempt: RemoteAttempt, message: RemoteMessageNode?): String? {
+        val turn = attempt.turnId
+        val id = attempt.observedMessageId
+        val group = messageGroups.firstOrNull { group ->
+            group.nodes.any { node ->
+                if (message != null) node.id == message.id
+                else node.role == "user" && node.clientId.isNullOrBlank() && (turn == null || node.turnId == turn) &&
+                    (if (id != null) id == node.id || id == node.nativeId
+                    else attempt.receiptKind == "submitted_observed" && turn != null)
+            }
+        }
+        if (group != null) return group.stub.id
+        // A bounded page can already have advanced past the confirmed input. Only
+        // follow an answer from that same turn, never the previous conversation tail.
+        return messageGroups.lastOrNull()?.stub?.takeIf {
+            historyCursor != null && id != null && turn != null && it.runId == turn
+        }?.id
     }
 }

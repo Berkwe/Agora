@@ -43,7 +43,7 @@ internal class RemoteSettingsMutation(
         connectionForDevice(it.device) === it.connection
     }?.confirmed
 
-    /** Settles delayed Claude request evidence through the existing failure notice owner. */
+    /** Settles delayed native request evidence through the existing failure notice owner. */
     fun observeRuntime(snapshot: RemoteState, runtime: RemoteRuntime?) {
         val key = snapshot.settingsKey ?: return
         val (owner, changeId) = pendingConfirmations[key] ?: return
@@ -51,7 +51,11 @@ internal class RemoteSettingsMutation(
             pendingConfirmations.remove(key)
             return
         }
-        val change = runtime?.settingsChange ?: return
+        val change = runtime?.settingsChange ?: run {
+            // Some backends consume the pending receipt on send without a separate terminal event.
+            if (runtime != null) pendingConfirmations.remove(key)
+            return
+        }
         if (change.id != changeId || change.state == "pending") return
         pendingConfirmations.remove(key)
         if (change.state == "failed" && isSelected(owner)) {
@@ -61,6 +65,22 @@ internal class RemoteSettingsMutation(
 
     fun hasConflict(snapshot: RemoteState): Boolean = owners.values.any {
         it.canonical == snapshot.owner && it.id != snapshot.settingsKey && (it.active != null || it.pending != null)
+    }
+
+    fun updateComposer(owner: String, settings: RemoteSettings) {
+        if (mutableState.value.composerSettingAllowed(owner, settings)) change(settings)
+    }
+
+    suspend fun composerTools(owner: String, model: String): RemoteComposerTools {
+        val before = mutableState.value
+        val selection = selectionEpoch()
+        check(owner == before.accessOwner && model == before.selectedModel && before.composer != null)
+        val client = checkNotNull(clientForState(before))
+        val result = client.composerTools(before.session?.id?.takeUnless { before.isDraft }, model)
+        val current = mutableState.value
+        check(selection == selectionEpoch() && sameSource(before, client) && current.accessOwner == owner &&
+            current.selectedModel == model && current.composer != null)
+        return result
     }
 
     fun setThinkingEnabled(enabled: Boolean) {
@@ -170,7 +190,8 @@ internal class RemoteSettingsMutation(
                 // Permission uses a different endpoint. Preserve the other fields on failure.
                 val mode = next.settings.permission
                 val patch = if (mode == null) next else next.copy(settings = RemoteSettings(permission = mode))
-                owner.pending = if (mode != null && (next.settings.effort != null || next.settings.updateServiceTier))
+                owner.pending = if (mode != null && (next.settings.effort != null || next.settings.updateServiceTier ||
+                        next.settings.composer != null))
                     next.copy(settings = next.settings.copy(permission = null)) else null
                 owner.active = patch
                 publish(owner)
@@ -225,7 +246,8 @@ internal class RemoteSettingsMutation(
             owner.confirmed = page.runtime
             if (isCurrent(owner, patch.selection)) acceptPage(owner.client, owner.session, generation, page)
             val change = page.runtime?.settingsChange
-            if (owner.snapshot.selectedAdapter.family == "claude" && change != null) {
+            if (change != null && owner.snapshot.acceptsNextTurnSettings &&
+                mode == null && !patch.settings.updateServiceTier) {
                 check((patch.settings.model == null || change.requested.model == patch.settings.model) &&
                     (patch.settings.effort == null || change.requested.effort == patch.settings.effort)) {
                     "Native settings evidence belongs to another change"
@@ -271,8 +293,10 @@ internal class RemoteSettingsMutation(
         return (settings.model == null || settings.model == runtime.model) &&
             (settings.permission == null || settings.permission == (runtime.pendingPermission ?: runtime.permission)) &&
             (settings.effort == null || settings.effort == runtime.effort) &&
+            (settings.composer == null || settings.composer.confirmedBy(runtime)) &&
             (!settings.updateServiceTier ||
                 (runtime.serviceTierKnown || runtime.serviceTier != null) &&
-                settings.serviceTier.takeUnless { it == "default" } == runtime.serviceTier.takeUnless { it == "default" })
+                if (runtime.composer?.tier != null) settings.serviceTier == runtime.serviceTier
+                else settings.serviceTier.takeUnless { it == "default" } == runtime.serviceTier.takeUnless { it == "default" })
     }
 }

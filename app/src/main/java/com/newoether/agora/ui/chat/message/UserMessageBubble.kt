@@ -197,6 +197,7 @@ internal fun UserMessageBubble(
     onShowDelete: () -> Unit,
     searchHighlight: SearchHighlightSpec?,
     allowMutations: Boolean = true,
+    allowDelete: Boolean = allowMutations,
     onLayoutMutationStarted: (String) -> Unit = {},
     onLayoutMutationSettled: (String) -> Unit = {},
 ) {
@@ -311,7 +312,14 @@ internal fun UserMessageBubble(
                     horizontalAlignment = Alignment.Start
                 ) {
                     val hasMetaItems = message.attachmentMeta?.items?.isNotEmpty() == true
-                if (message.images.isNotEmpty() || hasMetaItems) {
+                    if (message.remoteFiles.isNotEmpty()) {
+                        MarkdownMediaGalleryHost(message.remoteFiles) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                RemoteFileCards(message.remoteFiles)
+                            }
+                        }
+                    }
+                    if (message.images.isNotEmpty() || hasMetaItems) {
                         val filesDir = LocalContext.current.filesDir
                         val displayItems = remember(message.images, message.attachmentMeta, filesDir) {
                             storedMediaDisplayItems(message, filesDir)
@@ -484,7 +492,7 @@ internal fun UserMessageBubble(
                     },
                     leadingIcon = { Icon(Icons.Rounded.Info, null) },
                 )
-                if (allowMutations) AgoraDropdownMenuItem(
+                if (allowDelete) AgoraDropdownMenuItem(
                     text = {
                         Text(
                             stringResource(R.string.delete),

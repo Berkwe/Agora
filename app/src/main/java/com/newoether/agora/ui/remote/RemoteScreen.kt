@@ -102,7 +102,7 @@ internal fun RemoteOverlay(
         if (!visible) return@LaunchedEffect
         remote.notices.collect { notice ->
             if (remote.isNoticeCurrent(notice)) messageHandler(
-                remoteNoticeMessage(messageContext, notice),
+                remoteNoticeMessage(messageContext, notice, remote.state.value.selectedAdapter.id),
                 if (notice.canRetryRead) messageContext.getString(R.string.retry) else null,
                 if (notice.canRetryRead) ({ remote.retryNotice(notice) }) else null,
             )
@@ -168,7 +168,7 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
             page.second != null -> RemoteConversation(displayed, vm, settings, active && current, back, onMediaClick, onSnackbarOffsetChanged)
             page.first != null -> {
                 var showUsage by remember(displayed.deviceId, displayed.confirmationPath) { mutableStateOf(false) }
-                if (showUsage && current && active) RemoteUsageSheet(vm) { showUsage = false }
+                if (showUsage && current && active) RemoteUsageSheet(vm, remoteSourceName(displayed.selectedAdapter)) { showUsage = false }
                 lateinit var listState: androidx.compose.foundation.lazy.LazyListState
                 key(displayed.deviceId, displayed.confirmationPath) {
                     CompositionLocalProvider(
@@ -265,6 +265,7 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
                                             val actionsEnabled = current && active && !displayed.controlling
                                             val capabilities = displayed.capabilitiesFor(session)
                                             val archived = session.status == "archived"
+                                            val directory = session.displayDirectory().takeIf { it.isNotBlank() }
                                             var showMenu by remember(archived, capabilities.rename, capabilities.archive) {
                                                 mutableStateOf(false)
                                             }
@@ -282,8 +283,9 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
                                                     forward = true; focus.clearFocus(); vm.selectSession(session)
                                                 },
                                                 headlineContent = { Text(session.displayTitle(stringResource(R.string.new_chat)), maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                                supportingContent = { Text(session.displayDirectory(),
-                                                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                supportingContent = if (directory == null) null else {
+                                                    { Text(directory, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                                },
                                                 leadingContent = { Icon(Icons.Rounded.ChatBubbleOutline, null) },
                                                 trailingContent = {
                                                     // Fixed-height action area: rows keep one height with or without a menu button.
@@ -315,7 +317,7 @@ internal fun RemoteScreen(vm: RemoteViewModel, settings: SettingsRepository, act
                                                                     enabled = actionsEnabled,
                                                                     onClick = { showMenu = false; action = "rename" },
                                                                 )
-                                                                if (capabilities.archive && archived && displayed.selectedAdapter.id == "claude-desktop") {
+                                                                if (capabilities.archive && archived && capabilities.controlsFor(displayed.selectedAdapter.id).restore) {
                                                                     AgoraDropdownMenuItem(
                                                                         text = { Text(stringResource(R.string.remote_unarchive)) },
                                                                         leadingIcon = { Icon(Icons.Rounded.Unarchive, null) },

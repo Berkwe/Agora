@@ -1,5 +1,6 @@
 package com.newoether.agora.remote
 
+import com.newoether.agora.viewmodel.BranchReplacementTransitionCoordinator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +16,9 @@ internal class RemoteControl(
     private val selectionEpoch: () -> Long,
     private val report: (Exception) -> RemoteFailure?,
 ) {
+    val replacements = BranchReplacementTransitionCoordinator()
+    val branches = RemoteBranchSwitch()
+
     private data class Stop(val path: String?, val turn: String, val selection: Long,
         val receipt: Boolean = false, val ended: Boolean = false)
     private val stops = mutableMapOf<String, Stop>()
@@ -42,7 +46,6 @@ internal class RemoteControl(
     fun compact(refresh: () -> Unit) {
         val snapshot = mutableState.value
         val session = snapshot.session ?: return
-        if (!snapshot.supportsCodexControls || !snapshot.verifiedSessionAccess) return
         if (!snapshot.canCompact) return
         run(snapshot) {
             it.desktopControl(session.id, null)
@@ -54,17 +57,70 @@ internal class RemoteControl(
         val state = mutableState.value
         val session = state.session ?: return
         val runtime = state.runtime ?: return
-        if (owner != state.accessOwner || !state.canReplyToPrompt || runtime.activeTurnId != reply.turnId ||
-            runtime.question?.id != reply.requestId) return
+        if (owner != state.accessOwner || !state.canReplyToPrompt || runtime.question?.turnId != reply.turnId ||
+            runtime.question.id != reply.requestId) return
         run(snapshot = state) { it.answer(session.id, reply) }
+    }
+
+    fun messageAction(
+        owner: String, rowId: String, grant: RemoteMessageActions, action: String, text: String?,
+        refresh: () -> Unit, open: (RemoteSession) -> Unit, done: (Boolean) -> Unit,
+    ): Boolean {
+        val snapshot = mutableState.value
+        val id = snapshot.session?.id ?: return false
+        if (!snapshot.admitsMessageAction(owner, rowId, grant) || !grant.allows(action, text)) return false
+        val selected = selectionEpoch()
+        if (replacements.request.value != null || branches.request.value != null) return false
+        val branch = if (action == "next" || action == "previous") branches.begin(snapshot.owner ?: return false) else null
+        val transition = if (action == "regenerate" || action == "edit") {
+            replacements.beginRemoteReplacement(snapshot, rowId, edit = action == "edit") ?: return false
+        } else null
+        var turn: String? = null
+        var fork: RemoteSession? = null
+        val started = run(snapshot, finished = { accepted ->
+            val current = selected == selectionEpoch() && owner == mutableState.value.accessOwner
+            if (transition != null) {
+                val confirmed = turn
+                if (accepted && current && confirmed != null) {
+                    scope.launch { replacements.awaitRemoteReplacement(mutableState, transition, confirmed) }
+                } else replacements.abort(transition.id)
+            }
+            done(accepted && current)
+            if (accepted && current) fork?.let(open) ?: refresh()
+            if (branch != null) {
+                if (accepted && current) scope.launch { branches.awaitSelection(mutableState, branch, owner, grant.messageId) }
+                else branches.finish(branch.id, false)
+            }
+        }) { client ->
+            val ready = when {
+                transition != null -> replacements.awaitFade(transition.id) && replacements.isAnimating(transition.id)
+                branch != null -> branches.awaitCover(branch.id)
+                else -> true
+            }
+            if (!ready || selected != selectionEpoch() || !sameSource(snapshot, client) ||
+                !mutableState.value.matchesMessageGrant(owner, rowId, grant)) {
+                throw CancellationException("Remote branch changed before dispatch")
+            }
+            val result = client.messageAction(id, grant, action, text)
+            if (selected != selectionEpoch() || owner != mutableState.value.accessOwner) return@run
+            if (branch != null) branches.expect(branch.id, result.targetMessageId)
+            turn = result.turnId
+            result.sessionId?.let { created ->
+                fork = client.sessions().sessions.firstOrNull { it.id == created }
+                    ?: RemoteSession(created, "", "", 0L, access = client.conversation(created).access)
+            }
+        }
+        if (!started && transition != null) replacements.abort(transition.id)
+        if (!started && branch != null) branches.finish(branch.id, false)
+        return started
     }
 
     fun run(
         snapshot: RemoteState = mutableState.value, stoppingTurnId: String? = null,
-        clientOverride: FiloClient? = null, operation: suspend (FiloClient) -> Unit,
-    ) {
-        if (snapshot.controlling || snapshot.controlPending || snapshot.isStopping || settingsConflict(snapshot)) return
-        val client = clientOverride ?: clientFor(snapshot) ?: return
+        clientOverride: FiloClient? = null, finished: (Boolean) -> Unit = {}, operation: suspend (FiloClient) -> Unit,
+    ): Boolean {
+        if (snapshot.controlling || snapshot.controlPending || snapshot.isStopping || settingsConflict(snapshot)) return false
+        val client = clientOverride ?: clientFor(snapshot) ?: return false
         val selected = selectionEpoch()
         val owner = snapshot.owner
         if (owner != null && stoppingTurnId != null) stops[owner] = Stop(snapshot.confirmationPath, stoppingTurnId, selected)
@@ -102,7 +158,9 @@ internal class RemoteControl(
                         stoppingOwner = null, stoppingTurnId = null, stoppingTurnEnded = false)
                     settle()
                 }
+                finished(succeeded)
             }
         }
+        return true
     }
 }
