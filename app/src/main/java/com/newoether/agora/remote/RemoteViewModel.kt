@@ -142,6 +142,8 @@ internal class RemoteViewModel(
     )
     private val controls = RemoteControl(viewModelScope, mutableState, ::clientFor, ::sameSource,
         settingsMutation::hasConflict, { selectionEpoch }, { trace("control_failed", it) })
+    val regenerationTransitions get() = controls.replacements
+    val branchSwitches get() = controls.branches
     private val submission = RemoteSubmission(
         viewModelScope, mutableState, ::clientFor, ::sameSource, { selectionEpoch }, { visible }, ::refresh,
         attachmentStore, scrollRequests, { stage, error, notify -> trace(stage, error, notify) },
@@ -208,7 +210,7 @@ internal class RemoteViewModel(
     }
     fun selectDevice(id: String?) {
         if (id != null && id !in clients) return
-        scrollRequests.clear()
+        resetPresentation()
         selectionEpoch++
         mutableState.value = state.value.copy(controlling = false, stoppingOwner = null, stoppingTurnId = null, stoppingTurnEnded = false)
         invalidateReads()
@@ -250,7 +252,7 @@ internal class RemoteViewModel(
         selectDevice(device)
     }
     fun selectSession(session: RemoteSession?) {
-        scrollRequests.clear()
+        resetPresentation()
         selectionEpoch++
         mutableState.value = state.value.copy(controlling = false, stoppingOwner = null, stoppingTurnId = null, stoppingTurnEnded = false)
         invalidateReads()
@@ -273,11 +275,17 @@ internal class RemoteViewModel(
             mutableState.value = snapshot.copy(sessionStatuses = merged)
         }
     }
+    private fun resetPresentation() {
+        scrollRequests.clear()
+        regenerationTransitions.abortCurrent()
+        branchSwitches.abortCurrent()
+    }
     fun setVisible(value: Boolean) {
         if (visible == value) return
         visible = value
         trace(if (value) "visible" else "hidden")
         if (value) refresh() else {
+            resetPresentation()
             invalidateReads()
             modelEpoch++
             modelLoading?.cancel()
@@ -493,29 +501,20 @@ internal class RemoteViewModel(
         if (generation != epoch || state.value.session?.id != sessionId) return
         val admittedOwner = state.value.withPageAccess(page.access).owner ?: return
         val settingsVersion = settingsMutation.snapshotVersion()
-        val old = state.value.nodes
-        val oldIds = old.mapTo(HashSet()) { it.id }
         val owner = state.value.owner ?: return
-        val incoming = mutableListOf(cachePage(payloadOwner(owner), page, live = true))
-        var cursor = page.nextCursor
-        val cursors = mutableSetOf<String>()
-        // Opening publishes exactly the latest packet; only live updates bridge existing history.
-        while (old.isNotEmpty() && cursor != null && incoming.last().nodes.none { it.id in oldIds }) {
-            require(cursors.add(cursor)) { "Filo history cursor did not advance" }
+        val window = liveHistoryWindow(state.value.nodes, cachePage(payloadOwner(owner), page, live = true),
+            state.value.withPageAccess(page.access).controls.messageActions, branchSwitches.loadingTarget(owner)) { cursor ->
             val raw = client.conversation(sessionId, cursor)
-            if (generation != epoch) return
-            val older = cachePage(payloadOwner(owner), raw, live = false)
-            incoming += older
-            cursor = older.nextCursor
+            if (generation != epoch) throw CancellationException()
+            cachePage(payloadOwner(owner), raw, live = false)
         }
         if (generation != epoch) return
         historyMutation.withLock {
             if (generation != epoch) return
-            var nodes = state.value.nodes
-            for (chunk in incoming.asReversed()) nodes = admitRemoteNodes(nodes, chunk.nodes)
+            val nodes = window.applyTo(state.value.nodes, opening = state.value.nodes.isEmpty() && !state.value.hydrationEnabled)
             val runtime = page.runtime?.takeUnless { it.compacting && (!controlReady || !state.value.withPageAccess(page.access).verifiedSessionAccess) }
             val groups = projectRemoteTopology(nodes, runtime)
-            for (chunk in incoming.asReversed()) hydration.accept(payloadOwner(owner), chunk, groups, live = false)
+            for (chunk in window.pages.asReversed()) hydration.accept(payloadOwner(owner), chunk, groups, live = false)
             if (generation != epoch) return
             // History hydration can suspend. Publish the grant and its runtime together,
             // so the composer cannot steer with a binding from a different snapshot.
@@ -523,16 +522,20 @@ internal class RemoteViewModel(
             val settingsKey = admitted.settingsKey ?: owner
             val acceptsSettings = confirmedSettings || settingsMutation.acceptsSnapshot(settingsVersion, settingsKey)
             val previousRuntime = settingsMutation.confirmedRuntime(settingsKey) ?: state.value.runtime
+            // A native estimate belongs to the exact model and tool switches that produced it.
+            val context = previousRuntime?.takeIf { it.composer != null } ?: page.runtime
             val nativeRuntime = if (acceptsSettings) page.runtime else page.runtime?.copy(
                 model = previousRuntime?.model ?: state.value.lastKnownModel,
                 effort = previousRuntime?.effort, serviceTier = previousRuntime?.serviceTier,
-                serviceTierKnown = previousRuntime?.serviceTierKnown == true,
+                serviceTierKnown = previousRuntime?.serviceTierKnown == true, composer = previousRuntime?.composer,
+                contextTokens = context?.contextTokens, contextWindow = context?.contextWindow,
+                contextBreakdown = context?.contextBreakdown,
                 permission = previousRuntime?.permission, pendingPermission = previousRuntime?.pendingPermission,
             )
             if (acceptsSettings && !confirmedSettings) settingsMutation.observeRuntime(admitted, nativeRuntime)
             mutableState.value = admitted.copy(
                 nodes = nodes, messageGroups = groups, hydrationEnabled = visible,
-                historyCursor = if (old.isEmpty()) incoming.last().nextCursor else state.value.historyCursor,
+                historyCursor = if (window.replace) window.pages.last().nextCursor else state.value.historyCursor,
                 queued = page.queued, loading = false, failure = null,
                 session = admitted.session?.let { it.copy(title = nativeRuntime?.title ?: it.title, agents = page.agents ?: it.agents) },
                 sessions = state.value.sessions.map { current ->
@@ -622,7 +625,7 @@ internal class RemoteViewModel(
     fun newSession() {
         val snapshot = state.value
         if (!snapshot.canCreate || snapshot.deviceId !in clients || snapshot.isDraft || snapshot.controlling) return
-        scrollRequests.clear()
+        resetPresentation()
         selectionEpoch++
         mutableState.value = state.value.copy(controlling = false, stoppingOwner = null, stoppingTurnId = null, stoppingTurnEnded = false)
         invalidateReads()
@@ -644,10 +647,7 @@ internal class RemoteViewModel(
         val session = snapshot.session ?: return
         val available = snapshot.models.firstOrNull { it.id == model } ?: return
         if (!snapshot.canChooseModel || model == snapshot.selectedModel) return
-        val settings = RemoteSettings(available.id,
-            effort = if (available.reasoningEfforts != null) snapshot.settingsForModel(available).effort else null,
-            serviceTier = snapshot.selectedServiceTier?.takeIf { tier -> available.serviceTiers.orEmpty().any { it.id == tier } },
-            updateServiceTier = available.serviceTiers != null)
+        val settings = snapshot.selectModelSettings(available)
         if (snapshot.isDraft) {
             mutableState.value = snapshot.copy(draftSettings = settings)
         } else {
@@ -660,12 +660,17 @@ internal class RemoteViewModel(
             }
         }
     }
+    fun updateComposer(owner: String, change: RemoteSettings) = settingsMutation.updateComposer(owner, change)
+    suspend fun composerTools(owner: String, model: String) = settingsMutation.composerTools(owner, model)
     fun setThinkingEnabled(enabled: Boolean) = settingsMutation.setThinkingEnabled(enabled)
     fun setThinkingLevel(effort: String) = settingsMutation.setThinkingLevel(effort)
     fun setServiceTierEnabled(enabled: Boolean) = settingsMutation.setServiceTierEnabled(enabled)
     fun setServiceTier(tier: String?) = settingsMutation.setServiceTier(tier)
     fun answer(owner: String, reply: RemoteQuestionReply) = controls.answer(owner, reply)
     fun desktopControl(mode: String?) = if (mode == null) controls.compact(::refresh) else settingsMutation.setPermission(mode)
+    fun messageAction(owner: String, row: String, grant: RemoteMessageActions, action: String,
+        text: String? = null, done: (Boolean) -> Unit = {}) =
+        controls.messageAction(owner, row, grant, action, text, ::refresh, ::selectSession, done)
     fun stop() {
         val snapshot = state.value
         val session = snapshot.session ?: return
@@ -683,7 +688,7 @@ internal class RemoteViewModel(
         val snapshot = state.value
         val selected = snapshot.sessions.firstOrNull { it.id == id } ?: return
         if (!snapshot.capabilitiesFor(selected).archive || (selected.status == "archived") != restore) return
-        if (restore && snapshot.selectedAdapter.id != "claude-desktop") return
+        if (restore && !snapshot.capabilitiesFor(selected).controlsFor(snapshot.selectedAdapter.id).restore) return
         manageSession(id) { it.changeArchive(selected, restore) }
     }
     private fun manageSession(id: String, operation: suspend (FiloClient) -> RemoteSession?) {

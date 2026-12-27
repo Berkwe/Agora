@@ -81,15 +81,10 @@ internal fun RemoteAgentChipRow(
     val scroll = rememberScrollState()
     Row(modifier.chipEdgeFade(scroll).horizontalScroll(scroll).padding(bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val orderedSources = remember(sources) {
-            sources.sortedWith(compareBy<RemoteAdapter> { it.status != RemoteDeviceStatus.CONNECTED }
-                .thenBy { source -> when (source.id) {
-                    "codex-desktop", RemoteAdapter.LEGACY_DESKTOP -> 0
-                    "codex-cli" -> 1
-                    "claude-code" -> 2
-                    "claude-desktop" -> 3
-                    else -> 4
-                } })
+        val orderedSources = remember(sources, selectedId) {
+            sources.visibleRemoteSources(selectedId).sortedWith(compareBy<RemoteAdapter> { it.status != RemoteDeviceStatus.CONNECTED }
+                .thenBy { source -> if (source.legacy) 0 else
+                    com.newoether.agora.remote.RemoteSource.find(source.id)?.ordinal ?: Int.MAX_VALUE })
         }
         orderedSources.forEach { source -> key(source.id) {
             val selected = source.id == selectedId

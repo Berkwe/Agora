@@ -20,6 +20,7 @@ internal enum class RemoteDelivery { SUBMITTING, ACCEPTED, DELIVERED, REJECTED, 
 internal data class RemoteAttempt(
     val clientId: String, val text: String, val delivery: RemoteDelivery, val turnId: String? = null,
     val accessKey: String? = null, val receiptKind: String = "",
+    val scrollSelection: Long? = null, val observedMessageId: String? = null,
 )
 internal data class RemoteState(
     val devices: List<RemoteDevice> = emptyList(), val deviceId: String? = null,
@@ -116,9 +117,19 @@ internal data class RemoteState(
         stoppingAccessKey == attemptAccessKey
     val isDraft: Boolean get() = session != null && session.id == draftSessionId
     val controlPending: Boolean get() = owner != null && pendingControls.containsKey(owner)
+    // A next-turn choice is valid only on the authenticated session that granted the setting.
+    val acceptsNextTurnSettings: Boolean get() {
+        val adapter = selectedAdapter
+        val source = RemoteSource.find(adapter.id) ?: return false
+        return verifiedSessionAccess && adapter.family == source.family && adapter.origin == source.origin &&
+            source.supportsNextTurnSettings
+    }
+    private val nextTurnSettings: RemoteSettings? get() = runtime?.settingsChange?.takeIf {
+        it.state == "pending" && acceptsNextTurnSettings
+    }?.requested
     val selectedModel: String? get() = if (isDraft) {
         draftSettings.model ?: models.firstOrNull { it.isDefault }?.id
-    } else runtime?.model ?: lastKnownModel
+    } else nextTurnSettings?.model?.takeIf { "model" in capabilities.settings } ?: runtime?.model ?: lastKnownModel
     val settingsModel: RemoteModel? get() = models.firstOrNull { it.id == selectedModel }
     val effortChoices: List<String> get() = when {
         settingsModel != null -> settingsModel?.reasoningEfforts.orEmpty()
@@ -132,27 +143,24 @@ internal data class RemoteState(
     val settingsKey: String? get() = accessOwner?.let {
         if (selectedAdapter.legacy) it else "${owner}/@settings/$it"
     }
-    private val settingsProjection: RemoteSettings? get() = if (isDraft) null else optimisticSettings[settingsKey]
+    internal val settingsProjection: RemoteSettings? get() = if (isDraft) null else optimisticSettings[settingsKey]
     val selectedPermission: String? get() = if (isDraft) draftPermission?.takeIf { it.first == owner }?.second
         else settingsProjection?.permission ?: runtime?.pendingPermission ?: runtime?.permission
-    val supportsCodexControls: Boolean get() = selectedAdapter.id == "codex-desktop" ||
-        (selectedAdapter.id == "codex-cli" && verifiedSessionAccess && capabilities.live && capabilities.codexControls)
+    val controls: RemoteControls get() = capabilities.controlsFor(selectedAdapter.id)
     val canQueueBehindSettings: Boolean get() = !selectedAdapter.legacy &&
         verifiedSessionAccess && settingsProjection != null
     val settingsPending: Boolean get() = settingsProjection != null ||
         optimisticSettings.keys.any { it != settingsKey && it.startsWith("${owner.orEmpty()}/@settings/") }
     val selectedEffort: String? get() = if (isDraft) draftSettings.effort ?: settingsModel?.defaultReasoningEffort
-        else settingsProjection?.effort ?: runtime?.settingsChange?.takeIf {
-            selectedAdapter.family == "claude" && verifiedSessionAccess &&
-                "effort" in capabilities.settings && it.state == "pending"
-        }?.requested?.effort ?: runtime?.effort
+        else settingsProjection?.effort ?: nextTurnSettings?.effort?.takeIf { "effort" in capabilities.settings }
+            ?: runtime?.effort?.takeIf { selectedModel == runtime.model || nextTurnSettings?.model == null }
     val selectedServiceTier: String? get() {
         val tier = when {
             isDraft -> if (draftSettings.updateServiceTier) draftSettings.serviceTier else settingsModel?.defaultServiceTier
             settingsProjection?.updateServiceTier == true -> settingsProjection?.serviceTier
             else -> runtime?.serviceTier
         }
-        return tier.takeUnless { it == "default" }
+        return tier.takeUnless { it == "default" && nativeComposer?.tier == null }
     }
     val serviceTierKnown: Boolean get() = isDraft || settingsProjection?.updateServiceTier == true ||
         runtime?.serviceTierKnown == true || runtime?.serviceTier != null
@@ -165,21 +173,21 @@ internal data class RemoteState(
     val canChooseModel: Boolean get() = capabilities.models && "model" in capabilities.settings &&
         canControlSettings && (!settingsPending || canQueueBehindSettings)
     // Codex multi-agent v2 rejects direct thread/settings/update for child threads.
-    val canEditPermission: Boolean get() = supportsCodexControls &&
+    val canEditPermission: Boolean get() = controls.permission &&
         session?.parentId.isNullOrBlank() && session?.returnTo == null && verifiedSessionAccess && canControlSettings
     val canEditSettings: Boolean get() = canControlSettings && (settingsModel != null || effortChoices.isNotEmpty())
     val historyBounded: Boolean get() = !selectedAdapter.legacy && capabilities.historyMode == "bounded"
     val canRead: Boolean get() = selectedAdapter.capabilities.history
-    val canCreate: Boolean get() = selectedAdapter.origin != "cli" && selectedAdapter.capabilities.create
+    val canCreate: Boolean get() = selectedAdapter.capabilities.create && selectedAdapter.origin == "desktop"
     val canAnswer: Boolean get() = verifiedSessionAccess && runtime?.isRunning == true &&
         capabilities.activeSend == "native-steer"
-    val canReplyToPrompt: Boolean get() = supportsCodexControls && canAnswer
-    val canCompact: Boolean get() = supportsCodexControls && !isDraft && runtime?.isRunning != true && capabilities.idleSend && canSend
+    val canReplyToPrompt: Boolean get() = controls.answer && verifiedSessionAccess && capabilities.live && runtime?.hasAnswerTarget() == true
+    val canCompact: Boolean get() = controls.compact && verifiedSessionAccess && !isDraft && runtime?.isRunning != true && capabilities.idleSend && canSend
     val canSend: Boolean get() = when {
         isDraft -> canCreate
         // A compact turn can advertise native-steer right up to the next binding.
         // Keep the editable draft local until Desktop publishes the next usable grant.
-        supportsCodexControls && (runtime?.compacting == true || loading && runtime == null) -> false
+        controls.compact && (runtime?.compacting == true || loading && runtime == null) -> false
         runtime?.isRunning == true -> canAnswer
         else -> capabilities.idleSend
     }

@@ -19,6 +19,8 @@ internal data class RemoteMessageNode(
     val error: Boolean = false,
     val phase: String? = null,
     val compaction: String? = null,
+    val actions: RemoteMessageActions? = null,
+    val modelName: String? = null,
     @kotlinx.serialization.Transient val displayPageId: String? = null,
     @kotlinx.serialization.Transient val displayGroupId: String? = null,
     @kotlinx.serialization.Transient val pageCursor: String? = null,
@@ -32,7 +34,6 @@ internal data class RemotePayloadRequest(val id: String, val revision: String, v
 
 internal data class RemoteMessageGroup(val stub: ChatMessage, val nodes: List<RemoteMessageNode>) {
     val revision: List<String> get() = nodes.map { it.revision }
-    val requests: List<RemotePayloadRequest> get() = nodes.map { RemotePayloadRequest(it.id, it.revision) }
 }
 
 private fun RemoteMessageNode.visibleInTimeline() = hasContent ?: (textLength > 0 || activity?.type == "tool")
@@ -72,6 +73,7 @@ internal fun ScrollRequestCoordinator.followRemoteCompact(previous: RemoteState,
 
 /** Admitted page structure stays resident. Payload loading never changes its IDs or positions. */
 internal fun projectRemoteTopology(nodes: List<RemoteMessageNode>, runtime: RemoteRuntime?): List<RemoteMessageGroup> = buildList {
+    val nativeIds = nodes.mapTo(HashSet(nodes.size)) { it.id }
     val projectedIds = HashSet<String>()
     var index = 0
     while (index < nodes.size) {
@@ -95,14 +97,18 @@ internal fun projectRemoteTopology(nodes: List<RemoteMessageNode>, runtime: Remo
         val hasFinal = (start?.phase == "commentary" || end?.phase == "commentary") &&
             group.any { it.phase == "final_answer" }
         val preferredId = first.displayGroupId ?: first.groupId ?: first.nativeId ?: first.id
-        // A late native user can split an admitted assistant group. Keep the
-        // earlier fragment's key and give the later fragment its own native key.
-        val id = if (projectedIds.add(preferredId)) preferredId else first.id.also { projectedIds.add(it) }
+        // A live reorder can split a group and move its anchor to a later fragment.
+        // Reserve every node's ID for its own fragment, even before we reach it.
+        val ownsAnchor = preferredId !in nativeIds || group.any { it.id == preferredId }
+        val key = if (ownsAnchor && projectedIds.add(preferredId)) preferredId else first.id.also { projectedIds.add(it) }
+        // Keep native IDs disjoint from synthetic progress and compact rows.
+        val id = if (key.startsWith(ModelConstants.COMPACT_MSG_PREFIX) || key.startsWith("remote-active-") ||
+            key.startsWith("remote-node:")) "remote-node:$key" else key
         add(RemoteMessageGroup(ChatMessage(id = id, parentId = lastOrNull()?.stub?.takeIf {
                 it.displayPageId == first.displayPageId
             }?.id, text = "",
             participant = if (first.role == "user") Participant.USER else Participant.MODEL,
-            timestamp = first.timestamp ?: 0L, modelName = "Codex", runId = first.turnId,
+            timestamp = first.timestamp ?: 0L, modelName = first.modelName ?: "Codex", runId = first.turnId,
             displayPageId = first.displayPageId,
             startsWithActivity = start?.isActivity(hasFinal) == true,
             endsWithActivity = end?.isActivity(hasFinal) == true,
@@ -145,6 +151,7 @@ internal fun admitRemotePage(
 
 internal fun admitRemoteNodes(
     previous: List<RemoteMessageNode>, incoming: List<RemoteMessageNode>, older: Boolean = false,
+    loadingHistory: Boolean = older || previous.isEmpty(),
 ): List<RemoteMessageNode> {
     if (incoming.isEmpty()) return previous
     val known = previous.associateBy { it.id }
@@ -156,13 +163,15 @@ internal fun admitRemoteNodes(
     }
     var preceding = previous.getOrNull(boundary - 1)
     var pageId = preceding?.displayPageId
-    var pageCount = previous.count { it.displayPageId == pageId }
-    val fresh = incoming.map { node ->
+    // Split only while admitting history. Live packets extend the existing tail,
+    // including across a wire page or a final idle snapshot renewing row grants.
+    var pageCount = 0
+    val fresh = incoming.distinctBy { it.id }.map { node ->
         val old = known[node.id]
         val admitted = if (old != null) node.copy(
             displayPageId = old.displayPageId, displayGroupId = old.displayGroupId, pageCursor = node.pageCursor,
         ) else {
-            if (pageId == null || pageCount >= REMOTE_DISPLAY_LIMIT) {
+            if (pageId == null || (loadingHistory && pageCount >= REMOTE_DISPLAY_LIMIT)) {
                 pageId = node.id; pageCount = 0; preceding = null
             }
             val sameGroup = preceding?.let {
@@ -179,5 +188,5 @@ internal fun admitRemoteNodes(
         admitted
     }
     if (older) return fresh.filterNot { it.id in known } + previous
-    return previous.take(boundary) + fresh.distinctBy { it.id }
+    return previous.take(boundary) + fresh
 }

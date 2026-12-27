@@ -1,11 +1,53 @@
 # Remote Sessions
 
-Status: current owner-approved Filo four-source installation and integration, 2026-10-22. Earlier staged
-plans and superseded decisions are retained in Git and the single active task log.
+## Native session acceptance (2026-12-26)
+
+Target Codex Desktop, Codex CLI, Claude Code, Claude Desktop Code, Agora Desktop,
+OpenCode, DeepSeek Harness and Antigravity. A target is qualified only after a real
+run on the current supported native release. Selection and confirmation in the
+Filo installer must configure the integration, including any required plugin,
+without manual steps. The user launches the original client normally and keeps
+using its existing session. Test this with the client already running, as well
+as after a normal relaunch. Never silently replace the session or owner.
+
+Use the common Filo protocol, source capabilities and shared Remote UI. Match
+Codex Desktop for native coding workflows. Omit unsupported operations such as
+visualization on clients without that feature. Aim for the closest native parity
+on Agora Desktop, including relevant actions below each model message. Exercise
+history paging, native and remote turns in the same conversation, live tools,
+answers and approvals, cancellation, model controls, attachments, disconnection
+and recovery as supported. Record the native version, real results, unsupported
+features and blockers separately. Repeat the affected flows after repairs.
+Fixture tests and successful builds alone do not qualify a source.
+
+Tool groups can split and reorder when native events arrive late. Reserve each
+node's ID for the fragment containing that node. Keep display keys unique and
+stable through replay and prepends. Hydration still uses the original node ID
+and revision.
+
+## Live-only CLI connections
+
+Show desktop and CLI sources separately, including OpenCode and Antigravity.
+DeepSeek Harness has a single chip for both app and web sessions. For
+Antigravity, render each model once with the native effort options in the
+shared thinking panel. Keep the accepted next-turn selection while pending.
+Each has its own installation, status, selection, navigation and session
+bindings. All CLI sources connect only to online native sessions. An attached
+terminal waiting for input counts as online. Server availability, a desktop
+window, cached history and a previously valid binding do not establish that a
+terminal still owns a session. Hide New Chat for every CLI, even against an
+older server. On detach, stop admitting the row and its actions, discard stale
+results and require a fresh binding on reopen. Never silently fall back to a
+desktop route. Check terminal exit with the shared server still running and
+verify that a closed session cannot be reopened, sent to or controlled remotely.
+
+Keep the compact pill's normal main-chat vertical spacing in paged Remote
+histories, even within one turn. Only the variant without a detail button uses
+the shorter trailing slot. Preserve the main-chat menu geometry.
 
 ## Ownership and protocol
 
-Remote connects Agora to an independent Filo service. Installed sources are Codex Desktop,
+Remote connects Agora to an independent Filo service. The original integrations cover Codex Desktop,
 Codex CLI, Claude Code and Claude Desktop (Code surface). Filo discovers installed native
 clients under the selected Windows account and offers one checkbox per source. Selecting a
 source authorizes automatic installation and persistent official registration of its required
@@ -50,7 +92,7 @@ session-local rewrites for subsequent main turns; they remain pending until the 
 pending; mismatches fail and expose actual values. Named effort choices come from the native
 request API, not a per-model support guarantee. Claude Desktop uses the same Code
 Mod implementation but still needs embedded-engine runtime qualification; CLI probes do not
-qualify Desktop. Codex CLI and Claude Code never expose remote creation; their source descriptors
+qualify Desktop. CLI sources never expose remote creation; their source descriptors
 and scoped creation routes refuse it before native allocation. Agora also hides CLI New Chat
 against an older service that still advertises creation. Existing CLI conversations, including
 previously Filo-created work, retain their independently admitted controls.
@@ -78,6 +120,17 @@ stay bound to their original owner. No automatic POST retry or input replay is a
 Protocol 2 uses the shared authenticated encrypted channel and an explicit service address.
 Legacy `/v1/*` remains the fixed Codex Desktop projection. Negotiated `extensions.multiAdapter=1`
 adds at most four installed source descriptors and `/v1/adapters/{adapterId}/...` routes.
+Request `GET /v1/info?sourceCatalog=2` over the same encrypted connection. A host can
+return its original four descriptors alone, `sourceCatalog=1` for the seven initial
+identities, or `sourceCatalog=2` for up to eleven. The latter adds OpenCode Desktop,
+DeepSeek Harness and both Antigravity clients. Current setup advertises at most
+ten entries. `opencode` identifies the live terminal. DeepSeek Harness uses
+`deepseek-desktop` for both native interfaces. A previous service can still
+advertise `deepseek-harness` with a restricted grant. Show a single available
+chip without ever transferring a binding between the two. The ordered `sources` list
+must contain the exact `adapters` projection in relative order. Extra sources
+require their advertised catalog version. Both source and session must grant a control. An explicit empty
+`controls` object disables compatibility defaults. Answering does not require native steering.
 A new client against an old service synthesizes one connection-local legacy Desktop source;
 a Claude-only service never pretends to be legacy Codex. Unknown required schemas fail closed.
 Create, history, live, idle Send, active Send semantics, Stop, individual settings, model/usage,
@@ -286,6 +339,10 @@ source/native scope. Outgoing transitions cannot overwrite the current page's re
 Local drawer rows already use the eager ViewModel snapshot and retained drawer composition;
 no second local cache or scroll owner is introduced.
 
+Across sources, a missing or whitespace-only working directory omits the entire
+supporting slot. Center the title against the icon and More action using the standard
+single-line SettingsItem padding. Keep the two-line title limit and real paths intact.
+
 Every Codex Desktop session has a More menu. Info uses the shared Message Info dialog style and
 shows only the selectable display title and nonblank working directory, including for read-only
 sessions. Use the same Windows path display as the session row and omit the session ID.
@@ -323,7 +380,10 @@ it contains only tool/thinking records. Never scan older packets for ordinary te
 boundary before publication. Older pages load only at the actual upward list edge; each
 upward gesture can publish a batch of up to eight scoped packets, stopping at about
 52 estimated lines, 512 records or 2 MiB of estimated decoded text. A single packet can
-cross an estimate. The display group still splits at 512 records. A short opening can
+cross an estimate. Split display groups at 512 records only on opening and older-page
+admission. Keep each loaded fragment anchored. Streaming, catch-up and the final idle
+snapshot extend the live tail in place even beyond 512 records, without moving earlier
+nodes. A new role, turn or compact marker still starts its normal group. A short opening can
 trigger one edge fill. Measure the collapsed layout under the switching cover, wait for
 that bounded fill and settle at the new bottom before revealing the list. Only an
 upward gesture may request further batches. Cap the user-text height estimate at the
@@ -425,7 +485,7 @@ rejects stale results. Collapsed cards, body observation, paging and Search neve
 images; reopening an expanded preview reuses the private image cache.
 Tool progress/results and genuine timing retain native semantics. Trim only terminal CR/LF
 in presentation text, not interior whitespace, tool payloads or original cached records.
-Supported native tool formats from all four sources reuse the shared detail components through
+Supported native tool formats from all sources reuse the shared detail components through
 [tool-presentation.md](tool-presentation.md#remote-native-tools). Incomplete or unsupported payloads
 retain their original JSON/plain display; this projection does not change the native records.
 
@@ -442,6 +502,21 @@ scroll-direction latch, not only the lower-level availability predicate. Each co
 with the button hidden. Preserve the existing 32dp directional-travel rule, readiness, near-bottom,
 auto-follow and competing-scroll exclusions. Do not add a Remote-only latch or visibility rule.
 Unsupported message mutations are hidden; Copy, Select text and Info remain available.
+Native Regenerate and Edit use ChatApp's BranchReplacementTransitionCoordinator. Fade
+the old suffix before native dispatch, scroll to the input in parallel for Regenerate,
+and follow the new user row only on a confirmed edit. Revalidate the selected grant
+after the fade. Keep the old layout until the matching native turn replaces it.
+Cancellation, failed reads or rejection must release retained content without replay.
+For Previous and Next, use the ordinary switching cover. Wait until it is opaque,
+revalidate the native grant, then dispatch once. Keep the cover until the selected
+native anchor and its layout settle. An older owner without an anchor must still
+remove the outgoing path before reveal. Clear the request on navigation or error.
+An idle subagent with native message grants uses the same action row and guards
+as the main conversation. Scope all actions to the selected child.
+Render pending sends in ComposerStatusColumn keyed to the current owner and
+ordered input IDs, with attachment counts when supplied. Queue changes must not
+move the text field or carry an outgoing stack into a different chat.
+
 Top More contains Search only, with original highlights and navigation. Absent/ID titles
 display New Chat. Remote title subtitle uses the shared Devices status dot beside Online, Offline or Connecting
 from the selected device's actual Codex Desktop state. Gateway Connecting/Offline overrides a stale
@@ -449,10 +524,10 @@ Desktop snapshot; only authenticated native `connected` establishes Online. It r
 usage there. The composer context
 indicator retains native telemetry; unknown context shows an empty circular indicator
 without a dash or fabricated numeric usage.
-Remote context shows only one Used category in the theme's primary color. Reserved, System Prompt,
-Tools, Messages and Free breakdown rows are absent: native telemetry supplies no classification.
-Do not infer categories or reserves from ordinary-chat defaults. Ordinary ChatApp context breakdown
-and compaction-reserve behavior remain unchanged.
+Use the original ChatApp breakdown and Compact reserve calculation for a complete,
+consistent native context sample (budget, total, system, tools, messages and Compact policy).
+For aggregate-only telemetry show only Used in the theme's primary color. Never infer
+categories or reserves from ordinary-chat defaults.
 
 The chat loading cover is the original content-area ChatApp block before the composer:
 48dp/5dp circle, 200ms opacity. Center it in ChatApp's same measured top-bar/bottom-bar available
@@ -463,6 +538,10 @@ loaded-history recovery and ordinary settings changes do not restart it. The cov
 visible enter/loading/exit lifetime, as required by application-ui.md; a background alone is not
 enough. No Remote-wide cover, separate interception layer, or loading cover for ordinary settings
 changes/generation is allowed. Devices/Sessions retain their own behavior.
+Parent, child and sibling changes reuse one mounted cover across the initial access grant,
+including fast responses and superseding selections. Retain the old list with its own
+payload bindings during fade-in. Replace and settle the incoming list under full opacity.
+Only the latest selection can reveal it or confirm completion.
 
 The native active turn plus native user acknowledgement drives streaming presentation.
 Never create the assistant dot before input exists. Appended SSE snapshot text supplies
@@ -505,7 +584,9 @@ unrelated receipt or an off-page text match cannot acknowledge a send. Native
 `completedTurnId` survives executor retirement in runtime and catalog statuses.
 `notLoaded` alone cannot settle a turn or clear a pending Stop. Client-ID confirmation clears only unchanged
 submitted text, after the original Busy acknowledgement, and emits one original animated
-scroll. Navigation and repeated reconciliation cannot duplicate it.
+scroll. Queue admission alone never targets a previous answer. Wait for the matching
+projected user row, or a bounded page ending in that confirmed turn when the user
+row is already off-page. Navigation and repeated reconciliation cannot duplicate it.
 
 ## New Chat, models and settings
 
@@ -569,14 +650,28 @@ Remote always retains the attachment plus, model selector and original bottom-ba
 button, including while loading or using a read-only source. Thinking remains visible and
 is independently disabled when its capability, model options or runtime admission is unavailable.
 Service Tier is hidden when the selected source does not advertise `serviceTier` settings,
-including both Claude sources. An advertised tier row stays visible but disabled while its
-model options or current session grant are unavailable. The model-selector trigger is disabled
+including both Claude sources. A per-model empty tier list or absent native tier
+capability for Agora Desktop hides the row. Label known tiers using the ordinary
+localized names (including Fast) while retaining native IDs on the wire.
+For source-wide controls an advertised tier row stays visible but disabled while
+model options or the current session grant are unavailable. The model-selector trigger is disabled
 when model switching is unsupported, its catalog or conversation is loading, no usable model
 options are available, or its label is Model Unavailable. Preserve a known native model label
 without granting a menu. Revoking admission also closes an already-open model menu.
 The composer shows no read-only or snapshot notice line.
 The same capability fence applies to an already-open sheet if capabilities change.
-Remote Thinking and Service Tier use plain rows in the original details dropdown. Those rows
+With a verified composer grant and model-matched native descriptor, reuse the
+ordinary three-dot menu, Thinking and Service Tier switches and panels, model
+tools, linked Web Search and Shell controls, session tool catalog, Compact and
+advanced editor. Load the tool catalog on demand for that model and session.
+Respect locked and unsupported controls, native tool availability, per-chat
+switches and defaults, and the six idle-only advanced overrides. Draft changes
+travel with first Send. Never change phone settings or global desktop defaults.
+Use the ordinary Remote settings queue, exact native readback and failure rollback.
+Revocation or switching owner/model closes the editor.
+
+For sources without that descriptor, Thinking and Service Tier use plain rows in
+the original details dropdown. Those rows
 open the original bottom sheets and slider panels; neither the dropdown nor panel exposes a
 toggle. Remote sheets omit the panels' top header/description item and its spacing.
 Native None, when supported, and default tier remain selectable on their sliders.
@@ -793,8 +888,8 @@ Animate card height and color changes. Share ongoing transfers and reuse complet
 files across visits in private disposable storage, scoped to the connection,
 native session and attachment identity. Limit file storage to 512 MiB and 256 files,
 and image storage to 128 MiB and 64 images. Consume encrypted bodies to authenticated
-EOF and check sizes before publishing cache entries. Use the main chat compact pill insets
-and reserve its 32dp menu space in read-only mode. Preserve unknown
+EOF and check sizes before publishing cache entries. Keep the main chat compact pill and its 32dp details button unchanged.
+A pill without details uses the short 10dp end spacer with no menu reservation. Preserve unknown
 directives and raw tool details. Display a standalone browser completion as its title.
 
 ## Usage presentation correction (2026-09-13)

@@ -7,6 +7,7 @@ import com.newoether.agora.ui.chat.message.rememberRemotePlayback
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,13 +17,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,13 +29,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -52,8 +48,6 @@ import com.newoether.agora.remote.*
 import com.newoether.agora.ui.chat.*
 import com.newoether.agora.ui.chat.bottombar.*
 import com.newoether.agora.ui.common.LocalAgoraHaptics
-import com.newoether.agora.ui.common.thinkingControlShortLabel
-import com.newoether.agora.ui.common.openAiServiceTierShortLabel
 import com.newoether.agora.ui.components.AnimatedBlobBackground
 import com.newoether.agora.ui.components.clearFocusOnTap
 import com.newoether.agora.ui.motion.LocalAgoraMotionPolicy
@@ -63,25 +57,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import com.newoether.agora.ui.components.AgoraDropdownMenuItem
 import com.newoether.agora.ui.components.AgoraExposedDropdownMenu
 
-// newSession clears the live message groups immediately. Keep the last displayed rows
-// and their original hydration bindings only for the lifetime of the outgoing list.
-private class RemoteHistoryFrame(
-    val owner: String,
-    val rows: List<ChatMessage>,
-    val messages: List<ChatMessage>,
-    val scroll: ChatScrollCoordinator,
-    val navigation: MessageNavigation,
-    val interaction: ConversationInteractionProjection,
-    val streaming: ChatMessage?,
-    val loading: Boolean,
-    val switching: Boolean,
-    val leadingSpace: Int,
-    val messageInset: Dp,
-    val observe: (String) -> Flow<ChatMessage?>,
-    val initialMessage: (String) -> ChatMessage?,
-    val loadToolImage: suspend (String, String) -> ToolImageAttachment,
-)
-
 internal fun RemoteState.isAnsweringForHaptics(body: ChatMessage?): Boolean {
     val live = runtime ?: return false
     val tail = messageGroups.lastOrNull()?.stub ?: return false
@@ -89,12 +64,6 @@ internal fun RemoteState.isAnsweringForHaptics(body: ChatMessage?): Boolean {
         !live.compacting && live.question == null && live.activeTurnId != null &&
         tail.runId == live.activeTurnId && tail.status == MessageStatus.SENDING &&
         body != null && body.id == tail.id && body.runId == tail.runId && body.isAnsweringForHaptics()
-}
-
-private val exitingContent = Modifier.clearAndSetSemantics {}.pointerInput(Unit) {
-    awaitPointerEventScope {
-        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -106,6 +75,7 @@ internal fun RemoteConversation(
 ) {
     val owner = state.owner ?: return
     val payloadOwner = state.payloadOwner ?: return
+    val actions = rememberRemoteMessageActions(state, vm)
     val playback = rememberRemotePlayback(state.accessOwner ?: payloadOwner)
     val session = state.session ?: return
     val connectionStatus = state.remoteConnectionStatus()
@@ -147,46 +117,30 @@ internal fun RemoteConversation(
     val selectedPermission = state.selectedPermission
     if (showPermissions && session.parentId.isNullOrBlank() && session.returnTo == null) {
         val target = state.accessOwner
-        RemotePermissionSheet(selectedPermission, { showPermissions = false }) {
+        RemotePermissionSheet(selectedPermission, remoteSourceName(state.selectedAdapter), { showPermissions = false }) {
             if (vm.state.value.accessOwner == target && vm.state.value.canEditPermission) {
                 haptics.selection()
                 vm.desktopControl(it)
             }
         }
     }
-    var activeMenu by remember(owner) { mutableStateOf<String?>(null) }
+    val activeMenuState = remember(owner) { mutableStateOf<String?>(null) }
+    var activeMenu by activeMenuState
     var lastModelDismissTime by remember(owner) { mutableLongStateOf(0L) }
     var lastContextDismissTime by remember(owner) { mutableLongStateOf(0L) }
     var lastToolsDismissTime by remember(owner) { mutableLongStateOf(0L) }
-    var showThinkingSheet by remember(owner) { mutableStateOf(false) }
-    var showOpenAiServiceTierSheet by remember(owner) { mutableStateOf(false) }
-    val uncovered = active && chatWindow.isWindowFocused && activeMenu == null &&
-        !showPermissions && !showThinkingSheet && !showOpenAiServiceTierSheet
+    val editor = state.composer?.let { RemoteComposerEditor(state, it, vm, haptics) }
+    val panels = remember(state.accessOwner, state.selectedModel, editor != null) { RemoteComposerPanels() }
+    val uncovered = active && chatWindow.isWindowFocused && activeMenu == null && !showPermissions && !panels.visible
     val visibleHaptics by rememberUpdatedState(haptics.takeIf { uncovered })
-    val effortChoices = state.effortChoices
-    val tierChoices = state.settingsModel?.serviceTiers.orEmpty()
-    val ultraFastLabel = stringResource(R.string.openai_service_tier_ultrafast)
-    val tierLabels = tierChoices.associate { it.id to if (it.id == "ultrafast") ultraFastLabel else it.name }
-    val settingsEnabled = active && state.canEditSettings
-    val thinkingControlEnabled = settingsEnabled && "effort" in state.capabilities.settings && effortChoices.isNotEmpty()
-    val tierSupported = "serviceTier" in state.selectedAdapter.capabilities.settings
-    val tierControlEnabled = settingsEnabled && tierSupported && "serviceTier" in state.capabilities.settings && state.settingsModel?.serviceTiers != null
-    val thinkingEnabled = state.selectedEffort != null && state.selectedEffort != "none"
-    val thinkingLevel = state.selectedEffort.orEmpty()
-    val openAiServiceTierEnabled = state.selectedServiceTier != null
-    val openAiServiceTier = state.selectedServiceTier.orEmpty()
-    val serviceTierKnown = state.serviceTierKnown
-    LaunchedEffect(tierSupported) {
-        if (!tierSupported) showOpenAiServiceTierSheet = false
-    }
+    val breakdown = state.runtime?.breakdown()
     LaunchedEffect(state.canChooseModel) {
         if (!state.canChooseModel && activeMenu == "model") activeMenu = null
     }
     LaunchedEffect(active) {
         if (!active) {
             activeMenu = null
-            showThinkingSheet = false
-            showOpenAiServiceTierSheet = false
+            panels.close()
             // Release the snackbar anchor the moment the page stops being current. Waiting for
             // dispose would keep the composer-height padding through the whole exit transition,
             // because GuardedAnimatedContent keeps outgoing pages composed until it finishes.
@@ -244,6 +198,9 @@ internal fun RemoteConversation(
         focusManager.clearFocus()
     }
     val animatedScrollRequest by vm.animatedScrollRequest.collectAsState()
+    val replacements = vm.regenerationTransitions
+    val transition by replacements.request.collectAsState()
+    val replacement = transition?.takeIf { it.conversationId == owner }
     var barHeightPx by remember { mutableFloatStateOf(0f) }
     // Keep the retained page's row and measured inset until the page finishes exiting.
     val toolsOwner = state.sessionKey(session.parentId ?: session.id).takeIf {
@@ -270,7 +227,16 @@ internal fun RemoteConversation(
     DisposableEffect(Unit) { onDispose { onSnackbarOffsetChanged(null) } }
     val topBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
     var initiallyPositioned by remember(owner) { mutableStateOf(state.isDraft) }
-    val switching = !initiallyPositioned
+    val branches = vm.branchSwitches
+    val selection by branches.request.collectAsState()
+    val branch = selection?.takeIf { it.conversationId == owner }
+    val switching = !initiallyPositioned || branch != null
+    // One cover belongs to the mounted chat, even when the first page replaces a
+    // provisional child identity with a canonical access grant during the fade.
+    val cover = remember { MutableTransitionState(false) }
+    val showCover = branch != null || (!initiallyPositioned && !state.error && !newChatEntry) ||
+        (messages.isEmpty() && state.loading)
+    val entering = switching && showCover && !(cover.currentState && cover.isIdle)
     AnsweringHapticEffect(
         active = uncovered && !switching && !stopping && state.isAnsweringForHaptics(streaming),
         haptics = haptics,
@@ -285,23 +251,38 @@ internal fun RemoteConversation(
         absoluteBottomScrollPhase = scroll.absoluteBottomScrollPhase,
         listState = scroll.listState,
         streamingTailController = scroll.streamingTailController,
-        regenerationScrollActive = animatedScrollRequest?.conversationId == owner,
+        regenerationScrollActive = animatedScrollRequest?.conversationId == owner || replacement?.scrollFinished == false,
         imeBottomAnchorActive = scroll.imeBottomAnchorState.active,
     )
     scroll.BindLayoutObservation(owner, owner, ime, density)
     scroll.BindImeEffects(owner, messageState, density, barHeight, 0.dp, ime)
-    scroll.BindRequestEffects(owner, false, generationVisible, false, switching, interaction.searchActive, false, null, animatedScrollRequest,
-        messageState, density, motion, barHeight, 0.dp, onAnimatedScrollFinished = vm::completeAnimatedScroll)
+    scroll.BindRequestEffects(owner, state.isDraft, generationVisible, stopping, switching, interaction.searchActive,
+        false, replacement, animatedScrollRequest, messageState, density, motion, barHeight, 0.dp,
+        onRegenerationScrollFinished = replacements::acknowledgeScroll,
+        onRegenerationTransitionFinished = replacements::complete,
+        onAnimatedScrollFinished = vm::completeAnimatedScroll)
     val renderMessages = rememberScrollIsolatedMessages(owner, messageState, scroll.listState,
-        bypassScrollIsolation = scroll.absoluteBottomScrollPhase.isActive || scroll.streamingTailController.isAutoFollowing)
+        bypassScrollIsolation = switching || scroll.absoluteBottomScrollPhase.isActive || scroll.streamingTailController.isAutoFollowing)
+    LaunchedEffect(owner, branch, entering) {
+        val request = branch ?: return@LaunchedEffect
+        if (entering) return@LaunchedEffect
+        branches.acknowledgeCover(request.id)
+        if (!request.readyForUi) return@LaunchedEffect
+        var settled = false
+        try {
+            settled = scroll.settleSelectedBranch(renderMessages, request.targetMessageId)
+        } finally {
+            branches.finish(request.id, settled)
+        }
+    }
     var initialLeadingSpace by remember(owner) { mutableStateOf<Int?>(null) }
     val leadingSpace = initialLeadingSpace ?: messageListPageLeadingSpacing(renderMessages.value.firstOrNull())
     SideEffect { if (initialLeadingSpace == null && renderMessages.value.isNotEmpty()) initialLeadingSpace = leadingSpace }
     val follow = streamingTailAvailability(
         generationActive = generationVisible,
-        blocked = switching || interaction.searchActive || !motion.allowProgrammaticScrollMotion,
+        blocked = stopping || switching || interaction.searchActive || !motion.allowProgrammaticScrollMotion,
         programmaticHandoff = scroll.imeBottomAnchorState.active ||
-            scroll.absoluteBottomScrollPhase.isActive || animatedScrollRequest?.conversationId == owner,
+            scroll.absoluteBottomScrollPhase.isActive || animatedScrollRequest?.conversationId == owner || replacement != null,
     )
     val historyStartId = messages.firstOrNull()?.id
     val atHistoryBoundary by remember(scroll.listState, historyStartId) {
@@ -311,8 +292,8 @@ internal fun RemoteConversation(
         }
     }
     val currentHistoryBoundary = rememberUpdatedState(atHistoryBoundary)
-    LaunchedEffect(owner, state.hydrationEnabled) {
-        if (state.hydrationEnabled && !initiallyPositioned) {
+    LaunchedEffect(owner, state.hydrationEnabled, entering) {
+        if (state.hydrationEnabled && !initiallyPositioned && !entering) {
             // Measure the actual collapsed rows under the switching cover. Only when
             // both ends fit, admit one bounded batch before revealing the conversation.
             var settled = scroll.settleOpenedConversation(messageState)
@@ -400,31 +381,31 @@ internal fun RemoteConversation(
                     label = "RemoteChatContent",
                 ) { (draft, _) ->
                     if (!draft) {
-                        var lastFrame by remember { mutableStateOf<RemoteHistoryFrame?>(null) }
-                        val frame = if (state.isDraft) {
-                            lastFrame ?: return@AnimatedContent
-                        } else {
-                            val current = RemoteHistoryFrame(
-                                owner, renderMessages.value, messages, scroll, navigation, interaction,
+                        val frame = rememberRemoteHistoryFrame(state.isDraft || entering) {
+                            RemoteHistoryFrame(
+                                owner, payloadOwner, renderMessages.value, messages, scroll, navigation, interaction,
                                 streaming, generationVisible, switching, leadingSpace, messageInset,
                                 observe, initialMessage, loadToolImage,
                             )
-                            SideEffect { lastFrame = current }
-                            current
-                        }
+                        } ?: return@AnimatedContent
                         val search = frame.interaction
-                        val historyModifier = if (state.isDraft) exitingContent else Modifier
+                        val historyModifier = if (state.isDraft || entering) exitingContent else Modifier
                         CompositionLocalProvider(com.newoether.agora.ui.chat.message.LocalToolImageLoader provides frame.loadToolImage,
                             LocalRemotePlayback provides playback,
                             com.newoether.agora.ui.chat.message.LocalRemoteFileLoader provides { file, dir, progress ->
-                                vm.files.load(payloadOwner, file, dir, progress)
+                                vm.files.load(frame.payloadOwner, file, dir, progress)
                             },
-                            com.newoether.agora.ui.chat.message.LocalToolDetailLoader provides { vm.loadToolDetail(payloadOwner, it) }) {
+                            com.newoether.agora.ui.chat.message.LocalToolDetailLoader provides { vm.loadToolDetail(frame.payloadOwner, it) }) {
                             MessageList(messages = StableMessageList(frame.rows), allMessages = StableMessageList(frame.messages),
                                 authoritativeMessages = StableMessageList(frame.messages), conversationId = frame.owner,
-                                state = frame.scroll.listState, overscrollEffect = historyOverscroll, onMediaClick = onMediaClick, messageActionsEnabled = false, readOnlyActions = true, parseInlineDollarMath = inlineMath,
+                                state = frame.scroll.listState, overscrollEffect = historyOverscroll, onMediaClick = onMediaClick,
+                                messageActionsEnabled = actions != null && frame.owner == owner, readOnlyActions = true,
+                                externalActions = actions?.takeIf { frame.owner == owner }, parseInlineDollarMath = inlineMath,
                                 autoWrapCodeBlocks = autoWrapCodeBlocks,
                                 isLoading = frame.loading, isSwitching = frame.switching, streamingMessage = frame.streaming,
+                                isStopping = stopping && frame.owner == owner,
+                                regenerationTransition = replacement?.takeIf { frame.owner == owner },
+                                onRegenerationFadeOutFinished = replacements::acknowledgeFade,
                                 isCompacting = frame.streaming?.isContextCompact() == true,
                                 searchQuery = if (search.searchActive) search.searchQuery else "",
                                 activeSearchMatch = search.searchMatches.getOrNull(search.searchMatchIndex),
@@ -496,16 +477,13 @@ internal fun RemoteConversation(
                     scroll.requestAbsoluteBottomScroll()
                 }
 
-                key(owner) {
-                    ChatSwitchingOverlay(
-                        isSwitching = (switching && !state.error && !newChatEntry) ||
-                            (messages.isEmpty() && state.loading),
-                        isTransitioningToNewChat = false,
-                        topBarHeight = topBarHeight,
-                        bottomBarHeight = barHeight,
-                        animateInitialAppearance = true,
-                    )
-                }
+                ChatSwitchingOverlay(
+                    isSwitching = showCover,
+                    isTransitioningToNewChat = false,
+                    topBarHeight = topBarHeight,
+                    bottomBarHeight = barHeight,
+                    appearance = cover,
+                )
             }
         }
         MarkdownAudioOverlayHost(hidden = expanded, remotePlayer = playback.audio)
@@ -535,7 +513,11 @@ internal fun RemoteConversation(
                     onExpand = { expanded = true }, onCollapse = { expanded = false },
                     inputModifier = pasteModifier,
                     statusContent = {
-                        ComposerStatusColumn(state.queued, { it.id }) { QueuedMessageRow(text = it.text) }
+                        key(owner) {
+                            ComposerStatusColumn(state.queued, { it.id }) {
+                                QueuedMessageRow(text = it.text, attachmentCount = it.attachmentCount)
+                            }
+                        }
                     },
                     attachmentContent = {
                         if (attachments.isNotEmpty()) AttachmentPreviewRow(
@@ -608,7 +590,11 @@ internal fun RemoteConversation(
                             )
                             ComposerContextIndicator(
                                 estimatedTokens = state.runtime?.contextTokens, tokenBudget = state.runtime?.contextWindow,
-                                showBreakdown = false,
+                                systemPromptTokens = breakdown?.systemTokens ?: 0,
+                                toolTokens = breakdown?.toolTokens ?: 0,
+                                compactEnabled = breakdown?.compactEnabled ?: true,
+                                compactThresholdPercent = breakdown?.compactThresholdPercent ?: 90,
+                                showBreakdown = breakdown != null,
                                 expanded = activeMenu == "context",
                                 onClick = {
                                     val now = System.currentTimeMillis()
@@ -652,67 +638,12 @@ internal fun RemoteConversation(
                                     },
                                     matchAnchorWidth = false,
                                 ) {
-                                    AgoraDropdownMenuItem(
-                                        text = {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(androidx.compose.ui.res.painterResource(id = com.newoether.agora.R.drawable.neurology_24), null, modifier = Modifier.size(CHAT_DROPDOWN_MENU_ICON_SIZE_DP.dp))
-                                                Spacer(modifier = Modifier.width(12.dp))
-                                                Column {
-                                                    Text(stringResource(R.string.thinking))
-                                                    Text(
-                                                        text = if (state.selectedEffort == null) "" else thinkingControlShortLabel(
-                                                            thinkingEnabled,
-                                                            thinkingLevel,
-                                                            normalizeLevel = false,
-                                                        ),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onClick = { activeMenu = null; showThinkingSheet = true },
-                                        enabled = thinkingControlEnabled,
-                                    )
-                                    if (tierSupported) AgoraDropdownMenuItem(
-                                        text = {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    Icons.Rounded.Speed,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(CHAT_DROPDOWN_MENU_ICON_SIZE_DP.dp),
-                                                )
-                                                Spacer(modifier = Modifier.width(12.dp))
-                                                Column {
-                                                    Text(stringResource(R.string.openai_service_tier_title))
-                                                    Text(
-                                                        text = if (!serviceTierKnown) "" else openAiServiceTierShortLabel(
-                                                            openAiServiceTierEnabled,
-                                                            openAiServiceTier,
-                                                            nativeLabel = tierLabels[openAiServiceTier]
-                                                                ?: openAiServiceTier,
-                                                        ),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        enabled = tierControlEnabled,
-                                        onClick = { activeMenu = null; showOpenAiServiceTierSheet = true },
-                                    )
-                                    if (state.supportsCodexControls) {
-                                        AgoraDropdownMenuItem(
-                                            text = {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(Icons.Rounded.Compress, null, Modifier.size(CHAT_DROPDOWN_MENU_ICON_SIZE_DP.dp))
-                                                    Spacer(Modifier.width(12.dp))
-                                                    Text(stringResource(R.string.context_compact))
-                                                }
-                                            },
-                                            enabled = state.canCompact && !state.controlling,
-                                            onClick = { activeMenu = null; vm.desktopControl(null) },
-                                        )
+                                    if (editor != null) {
+                                        RemoteComposerMenu(editor, active, activeMenuState, panels)
+                                    } else {
+                                        RemoteChoiceMenu(state, vm, active, activeMenuState, panels)
+                                    }
+                                    if (state.controls.permission) {
                                         AgoraDropdownMenuItem(
                                             text = {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -760,34 +691,9 @@ internal fun RemoteConversation(
             }
         }
     }
-    if (showThinkingSheet) {
-        com.newoether.agora.ui.motion.MotionAwareModalBottomSheet(
-            onDismissRequest = { showThinkingSheet = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            com.newoether.agora.ui.components.DialogWindowEdgeToEdge()
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 16.dp)) {
-                RemoteThinkingControl(state, thinkingControlEnabled) {
-                    haptics.selection()
-                    vm.setThinkingLevel(it)
-                }
-                Spacer(Modifier.height(24.dp))
-            }
-        }
-    }
-    if (showOpenAiServiceTierSheet) {
-        com.newoether.agora.ui.motion.MotionAwareModalBottomSheet(
-            onDismissRequest = { showOpenAiServiceTierSheet = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            com.newoether.agora.ui.components.DialogWindowEdgeToEdge()
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 16.dp)) {
-                RemoteServiceTierControl(state, tierControlEnabled, tierLabels) {
-                    haptics.selection()
-                    vm.setServiceTier(it)
-                }
-                Spacer(Modifier.height(24.dp))
-            }
-        }
+    if (editor != null) {
+        key(panels) { RemoteComposerDialogs(editor, active, panels) }
+    } else {
+        RemoteChoiceSheets(state, vm, active, panels)
     }
 }
